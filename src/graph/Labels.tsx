@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -23,20 +23,21 @@ export function Labels({ items }: { items: LabelItem[] }) {
 
   useEffect(() => renderer.setSize(size.width, size.height), [renderer, size]);
 
-  const group = useMemo(() => {
-    const g = new THREE.Group();
-    for (const it of items) {
+  // Labels are added in the effect (not in a memo) so that a cleanup + re-run, as StrictMode
+  // does on mount, leaves them in place. Removing a CSS2DObject also detaches its DOM element.
+  const [group] = useState(() => new THREE.Group());
+  useEffect(() => {
+    const objs = items.map((it) => {
       const el = document.createElement('div');
       el.className = it.cls;
       el.textContent = it.text;
       const o = new CSS2DObject(el);
       o.position.set(...it.p);
-      g.add(o);
-    }
-    return g;
-  }, [items]);
-  // Removing children fires their 'removed' event, which detaches the DOM elements.
-  useEffect(() => () => { group.remove(...group.children); }, [group]);
+      return o;
+    });
+    if (objs.length) group.add(...objs);
+    return () => { if (objs.length) group.remove(...objs); };
+  }, [items, group]);
 
   useFrame(({ scene, camera }) => renderer.render(scene, camera));
 

@@ -3,7 +3,11 @@ import { persist } from 'zustand/middleware';
 import type { ModeKey } from './modes';
 import type { ThemeKey } from './theme';
 
-export type Row = { id: string; latex: string; hidden: boolean; min: number; max: number };
+// tMin/tMax: a curve's own parameter interval; null or absent = the default (settings.tMin/tMax).
+export type Row = {
+  id: string; latex: string; hidden: boolean; min: number; max: number;
+  tMin?: number | null; tMax?: number | null;
+};
 
 export type Settings = {
   range: number; // domain is [-range, range]^2
@@ -17,7 +21,21 @@ export type Settings = {
   polya: boolean; // vector mode: draw the Pólya field conj(f)
   centerX: number; // vector (2D) mode: view centre, moved by dragging
   centerY: number;
+  tMin: number; // parametric mode: parameter interval
+  tMax: number;
+  paramOrder: ParamOrder; // parametric mode: which quantity goes on which axis
+  curveShadow: boolean; // parametric mode: draw each curve's trace on the complex plane
+  curveShadowX: boolean; // … its x(t) = Re z shadow on a wall (Re against t)
+  curveShadowY: boolean; // … its y(t) = Im z shadow on a wall (Im against t)
+  numberStyle: 'point' | 'vector'; // plane mode: how complex numbers from the list are drawn
+  wCenterX: number; // z → w mode: centre and half-width of the w plane (the z plane uses centerX/Y, range)
+  wCenterY: number;
+  wRange: number;
 };
+
+// 'txy': (t, x(t), y(t)), the t axis runs across and the complex plane stands upright.
+// 'xyt': (x(t), y(t), t), the complex plane is the floor and t goes up.
+export type ParamOrder = 'txy' | 'xyt';
 
 type State = {
   rows: Row[];
@@ -31,6 +49,7 @@ type State = {
   remove: (id: string) => void;
   toggleHidden: (id: string) => void;
   setBounds: (id: string, min: number, max: number) => void;
+  setTRange: (id: string, tMin: number | null, tMax: number | null) => void;
   setSettings: (s: Partial<Settings>) => void;
   setMode: (m: ModeKey) => void;
   toggleTheme: () => void;
@@ -51,6 +70,8 @@ function withTrailing(rows: Row[]): Row[] {
 export const DEFAULT_SETTINGS: Settings = {
   range: 3, maxHeight: 6, resolution: 140, contours: false, grid: true, zoomHeight: true,
   arrowDensity: 24, arrowScale: false, polya: false, centerX: 0, centerY: 0,
+  tMin: 0, tMax: 2 * Math.PI, paramOrder: 'txy', curveShadow: true, curveShadowX: true, curveShadowY: true,
+  numberStyle: 'point', wCenterX: 0, wCenterY: 0, wRange: 3,
 };
 
 export const useStore = create<State>()(
@@ -84,6 +105,7 @@ export const useStore = create<State>()(
         }),
       toggleHidden: (id) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, hidden: !r.hidden } : r)) })),
       setBounds: (id, min, max) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, min, max } : r)) })),
+      setTRange: (id, tMin, tMax) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, tMin, tMax } : r)) })),
       setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
       setMode: (mode) => set({ mode }),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
@@ -98,6 +120,9 @@ export const useStore = create<State>()(
             maxHeight: DEFAULT_SETTINGS.maxHeight,
             centerX: 0,
             centerY: 0,
+            wCenterX: 0,
+            wCenterY: 0,
+            wRange: DEFAULT_SETTINGS.wRange,
           },
         })),
       clearAll: () => {

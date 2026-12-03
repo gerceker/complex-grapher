@@ -19,10 +19,23 @@ const EXTRA_SHORTCUTS = {
   conj: '\\operatorname{conj}',
   Re: '\\operatorname{Re}',
   Im: '\\operatorname{Im}',
+  real: '\\operatorname{real}',
+  imag: '\\operatorname{imag}',
   arg: '\\arg',
   Gamma: '\\Gamma',
   zeta: '\\zeta',
 };
+
+// What each physical key types on a US keyboard, [plain, shift]: MathLive reads keys by
+// position on such a layout (see the keydown handler).
+const US_KEYS: Record<string, [string, string]> = {
+  Minus: ['-', '_'], Equal: ['=', '+'], BracketLeft: ['[', '{'], BracketRight: [']', '}'],
+  Backslash: ['\\', '|'], IntlBackslash: ['\\', '|'], Semicolon: [';', ':'], Quote: ["'", '"'],
+  Backquote: ['`', '~'], Comma: [',', '<'], Period: ['.', '>'], Slash: ['/', '?'],
+};
+'1!2@3#4$5%6^7&8*9(0)'.match(/../g)!.forEach((p) => (US_KEYS['Digit' + p[0]] = [p[0], p[1]]));
+for (const c of 'abcdefghijklmnopqrstuvwxyz') US_KEYS['Key' + c.toUpperCase()] = [c, c.toUpperCase()];
+const usChar = (e: KeyboardEvent) => US_KEYS[e.code]?.[e.shiftKey ? 1 : 0];
 
 // Every mounted field by row id, plus the row that last had focus: the Functions panel
 // inserts into it even though clicking the panel moves focus away from the field.
@@ -66,6 +79,17 @@ export function MathInput(props: Props) {
           e.preventDefault();
           e.stopPropagation();
           cb.current.onBackspaceEmpty();
+        } else if (e.key.length === 1 && !/[\p{L}\p{N}]/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && usChar(e) !== undefined && usChar(e) !== e.key) {
+          // MathLive picks its key bindings by the physical key (e.code) on a US-like layout it
+          // guesses, and has no Turkish layout: there the "." key sits where US "/" is, so it
+          // turned into a fraction. Where the key typed something else than on a US keyboard,
+          // pass on the character actually typed ("/" from Shift+7 still makes a fraction).
+          // Only symbols: MathLive reads letters and digits from e.key already, and re-sending them
+          // would break its word shortcuts (the Turkish "i" key is not where US "i" is, so "sin"
+          // came out as s·i·n). Keys that match a US keyboard go the usual way too.
+          e.preventDefault();
+          e.stopPropagation();
+          mf.executeCommand(['typedText', e.key, { simulateKeystroke: true }]);
         }
       },
       { capture: true }

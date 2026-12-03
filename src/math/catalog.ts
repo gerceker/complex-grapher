@@ -76,6 +76,8 @@ export const CATALOG: CatalogGroup[] = [
       item('\\arg', call('\\arg'), 'argument, in (−π, π]'),
       item('\\overline{\\square}', '\\overline{#0}', 'complex conjugate'),
       item(op('conj'), call(op('conj')), 'complex conjugate'),
+      item(op('real'), call(op('real')), 'real part (same as Re)'),
+      item(op('imag'), call(op('imag')), 'imaginary part (same as Im)'),
     ],
   },
   {
@@ -87,8 +89,12 @@ export const CATALOG: CatalogGroup[] = [
     ],
   },
   {
-    name: 'Constants',
+    name: 'Variables & constants',
     items: [
+      item('z', 'z', 'input variable z = x + iy'),
+      item('x', 'x', 'real part of z'),
+      item('y', 'y', 'imaginary part of z; y = f(x) is a real graph (Real mode)'),
+      item('t', 't', 'curve parameter: z = … in terms of t (Parametric mode)'),
       item('i', 'i', 'imaginary unit'),
       item('e', 'e', 'Euler’s number'),
       item('\\pi', '\\pi', 'pi'),

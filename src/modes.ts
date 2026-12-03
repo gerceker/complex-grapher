@@ -8,7 +8,12 @@ import type { ThemeKey } from './theme';
 //  - sequential colour: c is a magnitude in [0, cap]
 // signed: heights can be negative, so the box spans [-cap, cap] instead of [0, cap].
 // kind 'vector': no surface; arrows on the plane show w (direction = arg w, colour = |w|).
-export type ModeKey = 'modarg' | 'reim' | 'imre' | 'vector';
+// kind 'curve': parametric curves z(t) drawn in 3D as (t, Re z, Im z) or (Re z, Im z, t).
+// kind 'plane': the flat complex plane with the curves z(t) and the numbers of the list.
+// kind 'real': ordinary 2D graphs y = f(x) of a real variable.
+// kind 'domain': flat domain colouring of w (hue = arg w, brightness = |w|).
+// kind 'zw': two planes side by side, curves z(t) on the left and their images f(z(t)) on the right.
+export type ModeKey = 'modarg' | 'reim' | 'imre' | 'domain' | 'vector' | 'parametric' | 'plane' | 'zw' | 'real';
 
 export type Sample = { ok: boolean; height: number; c: number; mod: number };
 
@@ -17,9 +22,9 @@ export type Mode = {
   name: string;
   heightLabel: string;
   colorLabel: string;
-  kind: 'surface' | 'vector';
+  kind: 'surface' | 'domain' | 'vector' | 'curve' | 'plane' | 'zw' | 'real';
   signed: boolean;
-  colorKind: 'cyclic' | 'diverging' | 'sequential';
+  colorKind: 'cyclic' | 'diverging' | 'sequential' | 'categorical';
   sample: (w: Complex) => Sample;
 };
 
@@ -45,6 +50,11 @@ export const MODES: Record<ModeKey, Mode> = {
     kind: 'surface', signed: true, colorKind: 'diverging',
     sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: w.im, c: w.re, mod: Math.hypot(w.re, w.im) }),
   },
+  domain: {
+    key: 'domain', name: 'Domain', heightLabel: '', colorLabel: 'arg w',
+    kind: 'domain', signed: false, colorKind: 'cyclic',
+    sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: 0, c: 0, mod: Math.hypot(w.re, w.im) }),
+  },
   vector: {
     key: 'vector', name: 'Vector', heightLabel: '', colorLabel: '|w|',
     kind: 'vector', signed: false, colorKind: 'sequential',
@@ -52,6 +62,26 @@ export const MODES: Record<ModeKey, Mode> = {
       const m = Math.hypot(w.re, w.im);
       return { ok: isFinite(m), height: 0, c: m, mod: m };
     },
+  },
+  parametric: {
+    key: 'parametric', name: 'Parametric', heightLabel: '', colorLabel: '',
+    kind: 'curve', signed: true, colorKind: 'categorical',
+    sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: 0, c: 0, mod: Math.hypot(w.re, w.im) }),
+  },
+  plane: {
+    key: 'plane', name: 'Plane', heightLabel: '', colorLabel: '',
+    kind: 'plane', signed: false, colorKind: 'categorical',
+    sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: 0, c: 0, mod: Math.hypot(w.re, w.im) }),
+  },
+  zw: {
+    key: 'zw', name: 'z → w', heightLabel: '', colorLabel: '',
+    kind: 'zw', signed: false, colorKind: 'categorical',
+    sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: 0, c: 0, mod: Math.hypot(w.re, w.im) }),
+  },
+  real: {
+    key: 'real', name: 'Real', heightLabel: '', colorLabel: '',
+    kind: 'real', signed: false, colorKind: 'categorical',
+    sample: (w) => ({ ok: isFinite(w.re) && isFinite(w.im), height: 0, c: 0, mod: Math.hypot(w.re, w.im) }),
   },
 };
 

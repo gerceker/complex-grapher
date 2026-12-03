@@ -6,6 +6,8 @@
 //   w = az^2          relation for the output w -> always plotted; any number of lines may use w
 //   f(z) = z^2 + 1    function definition   -> plotted (one parameter), callable as f(...)
 //   az^2              bare expression       -> plotted if it depends on z, else value shown
+//   z = cos(t)+i sin(t)  parametric curve   -> also z(s) = …, or a bare expression in t
+//   y = Re(ζ(x))      real graph            -> x is a real number here; drawn where y is real
 import { ComputeEngine } from '@cortex-js/compute-engine';
 import Complex from 'complex.js';
 import { factorial, gamma, zeta } from './special';
@@ -18,9 +20,11 @@ type Part = { fn: Fn; z: boolean; local: boolean; value?: Complex };
 export type LineResult =
   | { kind: 'empty' }
   | { kind: 'error'; error: string }
-  | { kind: 'value'; value: Complex; name?: string; lhsLatex?: string; slider: boolean }
+  | { kind: 'value'; value: Complex; name?: string; lhsLatex?: string; slider: boolean; constant: boolean }
   | { kind: 'plot'; label: string; fn: (x: number, y: number) => Complex }
-  | { kind: 'funcdef'; name: string };
+  | { kind: 'funcdef'; name: string }
+  | { kind: 'curve'; label: string; param: string; fn: (t: number) => Complex }
+  | { kind: 'graph'; label: string; fn: (x: number) => Complex };
 
 const ce = new ComputeEngine();
 
@@ -31,7 +35,13 @@ const CONSTANTS: Record<string, Complex> = {
   ExponentialE: new Complex(Math.E, 0),
   Pi: new Complex(Math.PI, 0),
 };
-const RESERVED = new Set(['i', 'e', 'z', 'Pi', 'ImaginaryUnit', 'ExponentialE']);
+const RESERVED = new Set(['i', 'e', 'z', 'x', 'y', 'Pi', 'ImaginaryUnit', 'ExponentialE']);
+// The input variables: z, and its parts x = Re z, y = Im z (so z = x + iy).
+const INPUT_ERRORS: Record<string, string> = {
+  z: 'z is the input variable and can’t be redefined',
+  x: 'x is the input’s real part (z = x + iy) and can’t be redefined',
+  y: 'y is the input’s imaginary part (z = x + iy) and can’t be redefined',
+};
 const BUILTIN_FUNCTION_NAMES = new Set(['Gamma', 'zeta']);
 // Output variable: "w = …" states the plotted relation (like y = … in a 2D grapher), it doesn't define w.
 const OUTPUT = 'w';
@@ -53,8 +63,8 @@ const UNARY: Record<string, (a: Complex) => Complex> = {
   Log: (a) => a.log().div(Math.LN10), Lb: (a) => a.log().div(Math.LN2),
   Sqrt: (a) => a.sqrt(), Abs: (a) => new Complex(a.abs(), 0),
   Argument: (a) => new Complex(a.arg(), 0), Arg: (a) => new Complex(a.arg(), 0),
-  Re: (a) => new Complex(a.re, 0), Real: (a) => new Complex(a.re, 0),
-  Im: (a) => new Complex(a.im, 0), Imaginary: (a) => new Complex(a.im, 0),
+  Re: (a) => new Complex(a.re, 0), Real: (a) => new Complex(a.re, 0), real: (a) => new Complex(a.re, 0),
+  Im: (a) => new Complex(a.im, 0), Imaginary: (a) => new Complex(a.im, 0), imag: (a) => new Complex(a.im, 0),
   conj: (a) => a.conjugate(), Conjugate: (a) => a.conjugate(),
   OverBar: (a) => a.conjugate(), Superstar: (a) => a.conjugate(),
   Negate: (a) => a.neg(),
@@ -62,7 +72,7 @@ const UNARY: Record<string, (a: Complex) => Complex> = {
 };
 // Symbols that act as functions when written next to an argument, e.g. \operatorname{Re}(z), \exp z.
 const CALLABLE_SYMBOLS = new Set([
-  'Re', 'Im', 'Exp', 'Argument', 'conj', 'Conjugate', 'Real', 'Imaginary', 'Arg', 'Gamma', 'zeta',
+  'Re', 'Im', 'real', 'imag', 'Exp', 'Argument', 'conj', 'Conjugate', 'Real', 'Imaginary', 'Arg', 'Gamma', 'zeta',
   'sech', 'csch', 'arccot', 'arcsec', 'arccsc', 'arsinh', 'arcosh', 'artanh', 'arcsch', 'arsech', 'arcoth',
   'arcsinh', 'arccosh', 'arctanh',
 ]);
@@ -196,6 +206,9 @@ export function compileProgram(latexes: string[]): LineResult[] {
     const d = L.def;
     if (!d || L.error || d.kind === 'expr') continue;
     if (d.kind === 'assign' && d.name === OUTPUT) continue; // a relation, not a definition
+    if (d.name === 'z' && (d.kind === 'assign' || d.params.length === 1)) continue; // a parametric curve
+    if (d.name === 'y' && d.kind === 'assign') continue; // a real graph y = f(x)
+    if (d.kind === 'func' && d.name === 'z') { L.error = 'A curve has one parameter: z(t) = …'; continue; }
     if (d.kind === 'func' && d.name === OUTPUT) {
       L.error = 'w is the output variable: write w = …';
       continue;
@@ -205,7 +218,7 @@ export function compileProgram(latexes: string[]): LineResult[] {
       continue;
     }
     if (RESERVED.has(d.name)) {
-      L.error = d.name === 'z' ? 'z is the input variable and can’t be redefined' : `“${d.name}” is a built-in constant`;
+      L.error = INPUT_ERRORS[d.name] ?? `“${d.name}” is a built-in constant`;
       continue;
     }
     if (d.kind === 'func' && new Set(d.params).size !== d.params.length) { L.error = 'Parameter names must differ'; continue; }
@@ -255,10 +268,13 @@ export function compileProgram(latexes: string[]): LineResult[] {
   function symbol(name: string, params: Set<string> | null): Part {
     if (params?.has(name)) return { fn: (env) => env[name], z: false, local: true };
     if (name === 'z') return { fn: (env) => env.z, z: true, local: false };
+    if (name === 'x') return { fn: (env) => new Complex(env.z.re, 0), z: true, local: false };
+    if (name === 'y') return { fn: (env) => new Complex(env.z.im, 0), z: true, local: false };
     if (CONSTANTS[name]) return K(CONSTANTS[name]);
     if (vars.has(name)) return compileVar(name);
     if (name === OUTPUT) throw new Error('w is the output variable, so it can’t be used inside an expression');
     if (funcs.has(name)) throw new Error(`${name} is a function: write ${name}(…)`);
+    if (name === 't') throw new Error('t is the parameter of a curve: write z = … in terms of t');
     throw new Error(`“${name}” is not defined`);
   }
 
@@ -403,14 +419,39 @@ export function compileProgram(latexes: string[]): LineResult[] {
     throw new Error('Can’t read this expression');
   }
 
+  // Parametric curve z(t): may use constants and functions, but not the input z, x or y.
+  const ZERO = new Complex(0, 0);
+  function curve(expr: Json, param: string): LineResult {
+    const r = node(expr, new Set([param]));
+    if (r.z) throw new Error(`A curve depends only on ${param}, not on z, x or y`);
+    const f = r.fn;
+    return { kind: 'curve', label: `z(${param})`, param, fn: (t) => f({ z: ZERO, [param]: new Complex(t, 0) }) };
+  }
+
+  // Real graph y = f(x): x is a real number, so z and y can't appear.
+  function graph(expr: Json): LineResult {
+    const r = node(expr, new Set(['x']));
+    if (r.z) throw new Error('A graph y = … depends only on x, not on z or y');
+    const f = r.fn;
+    return { kind: 'graph', label: 'y', fn: (x) => f({ z: ZERO, x: new Complex(x, 0) }) };
+  }
+
   const wrap = (fn: Fn) => (x: number, y: number) => fn({ z: new Complex(x, y) });
   const isRealLiteral = (e: Json) => typeof e === 'number' || (head(e) === 'Negate' && typeof (e as Json[])[1] === 'number');
+  // Numbers and i, π, e only (no names): such a value can be dragged on the plane.
+  const isConstant = (e: Json): boolean =>
+    typeof e === 'number' ? true
+      : typeof e === 'string' ? ['i', 'e', 'Pi', 'ImaginaryUnit', 'ExponentialE'].includes(e)
+      : Array.isArray(e) ? e.slice(1).every(isConstant)
+      : typeof e === 'object' && e !== null && 'num' in e;
 
   return lines.map((L): LineResult => {
     if (L.empty) return { kind: 'empty' };
     if (L.error) return { kind: 'error', error: L.error };
     const d = L.def!;
     try {
+      if (d.kind === 'assign' && d.name === 'y') return graph(d.expr);
+      if (d.kind !== 'expr' && d.name === 'z') return curve(d.expr, d.kind === 'func' ? d.params[0] : 't');
       if (d.kind === 'assign' && d.name === OUTPUT) {
         const r = node(d.expr, null);
         return { kind: 'plot', label: 'w', fn: wrap(r.fn) };
@@ -418,7 +459,7 @@ export function compileProgram(latexes: string[]): LineResult[] {
       if (d.kind === 'assign') {
         const r = compileVar(d.name);
         if (r.z) return { kind: 'plot', label: d.name, fn: wrap(r.fn) };
-        return { kind: 'value', name: d.name, lhsLatex: d.lhsLatex, value: r.value!, slider: isRealLiteral(d.expr) };
+        return { kind: 'value', name: d.name, lhsLatex: d.lhsLatex, value: r.value!, slider: isRealLiteral(d.expr), constant: isConstant(d.expr) };
       }
       if (d.kind === 'func') {
         const F = compileFunc(d.name);
@@ -430,9 +471,14 @@ export function compileProgram(latexes: string[]): LineResult[] {
           fn: (x, y) => { const z = new Complex(x, y); return F.body({ z, [p]: z }); },
         };
       }
-      const r = node(d.expr, null);
+      // A bare expression in t (unless t is a defined constant) is a curve.
+      const r = node(d.expr, vars.has('t') ? null : new Set(['t']));
+      if (r.local) {
+        if (r.z) throw new Error('Use either z (a surface) or t (a curve), not both');
+        return curve(d.expr, 't');
+      }
       if (r.z) return { kind: 'plot', label: 'w', fn: wrap(r.fn) };
-      return { kind: 'value', value: r.value!, slider: false };
+      return { kind: 'value', value: r.value!, slider: false, constant: isConstant(d.expr) };
     } catch (e) {
       return { kind: 'error', error: (e as Error).message };
     }

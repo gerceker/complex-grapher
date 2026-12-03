@@ -19,7 +19,7 @@ export function TopBar() {
           <button
             key={m.key}
             className={m.key === mode ? 'on' : ''}
-            title={`${m.heightLabel} as height, ${m.colorLabel} as colour`}
+            title={m.kind === 'zw' ? 'Curves in the z plane and their images under f in the w plane' : m.kind === 'domain' ? 'Domain colouring: hue = arg w, brightness = |w|' : m.kind === 'real' ? 'Graphs y = f(x) of a real x' : m.kind === 'plane' ? 'The complex plane: curves z(t) and the numbers of the list' : m.kind === 'curve' ? 'Parametric curves z = x(t) + iy(t), drawn in 3D' : m.kind === 'vector' ? 'w as arrows on the plane' : `${m.heightLabel} as height, ${m.colorLabel} as colour`}
             onClick={() => setMode(m.key)}
           >
             {m.name}
@@ -29,7 +29,7 @@ export function TopBar() {
 
       <div className="topbar-right">
         <div className="topbar-hint">
-          {MODES[mode].kind === 'vector' ? 'drag · move   scroll · zoom at cursor   hover · probe' : 'drag · orbit   scroll · zoom domain   right-drag · pan'}
+          {['vector', 'plane', 'real', 'domain', 'zw'].includes(MODES[mode].kind) ? 'drag · move   scroll · zoom at cursor   hover · probe' : 'drag · orbit   scroll · zoom domain   right-drag · pan'}
         </div>
         <button
           className="theme-btn"

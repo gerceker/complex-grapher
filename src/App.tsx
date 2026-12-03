@@ -4,16 +4,23 @@ import { compileProgram, type LineResult } from './math/compile';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { Graph, type PlotItem } from './components/Graph';
+import type { CurveItem } from './graph/Parametric3D';
+import type { NumberItem } from './graph/PlanePlot2D';
+import type { GraphItem } from './graph/RealPlot2D';
+import { fmtComplex } from './math/format';
+import { CURVE_COLORS } from './theme';
 
-type PlotFn = Extract<LineResult, { kind: 'plot' }>['fn'];
+type CachedFn = Extract<LineResult, { kind: 'plot' | 'curve' | 'graph' }>['fn'];
 
 // A line that defines something other lines can use (a = …, f(z) = …), as opposed to
-// a relation for the output (w = …) or a bare expression.
-const isDefinition = (latex: string) => latex.includes('=') && !/^\s*w\s*=/.test(latex);
+// a relation for the output (w = …), a curve (z = …) or a bare expression.
+const isDefinition = (latex: string) => latex.includes('=') && !/^\s*[wzy]\s*(=|\\left\()/.test(latex);
 
 export default function App() {
   const rows = useStore((s) => s.rows);
   const theme = useStore((s) => s.theme);
+  const defTMin = useStore((s) => s.settings.tMin);
+  const defTMax = useStore((s) => s.settings.tMax);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   // Compile only the non-empty lines, so adding or removing blank lines (Enter, the trailing
@@ -24,16 +31,16 @@ export default function App() {
 
   // Keep each plot's function identical while neither its own line nor any definition changed,
   // so its surface isn't rebuilt (expensive for ζ or Γ) when you type in another line.
-  const fnCache = useRef(new Map<string, PlotFn>());
+  const fnCache = useRef(new Map<string, CachedFn>());
   const stableCompiled = useMemo(() => {
     const defs = filled.filter(isDefinition).join('\u0000');
-    const next = new Map<string, PlotFn>();
+    const next = new Map<string, CachedFn>();
     const out = compiled.map((r, i) => {
-      if (r.kind !== 'plot') return r;
-      const sig = `${defs}\u0001${filled[i]}`;
+      if (r.kind !== 'plot' && r.kind !== 'curve' && r.kind !== 'graph') return r;
+      const sig = `${r.kind}\u0002${defs}\u0001${filled[i]}`;
       const fn = fnCache.current.get(sig) ?? next.get(sig) ?? r.fn;
       next.set(sig, fn);
-      return fn === r.fn ? r : { ...r, fn };
+      return fn === r.fn ? r : ({ ...r, fn } as LineResult);
     });
     fnCache.current = next;
     return out;
@@ -46,16 +53,46 @@ export default function App() {
   const results: LineResult[] = rows.map((r) => (r.latex.trim() ? stableCompiled[k++] : { kind: 'empty' }));
 
   const plots: PlotItem[] = [];
+  const curves: CurveItem[] = [];
+  const numbers: NumberItem[] = [];
+  const graphs: GraphItem[] = [];
+  // Curves and numbers take colours in list order, the same in every mode.
+  const curveColor: Record<string, string> = {}; // by row id, for the sidebar swatches
+  const palette = CURVE_COLORS[theme];
+  const nextColor = (id: string) => (curveColor[id] = palette[Object.keys(curveColor).length % palette.length]);
   results.forEach((r, i) => {
-    if (r.kind === 'plot' && !rows[i].hidden) plots.push({ key: rows[i].id, label: r.label, fn: r.fn });
+    const row = rows[i];
+    if (r.kind === 'plot' && !row.hidden) plots.push({ key: row.id, label: r.label, line: i + 1, fn: r.fn });
+    if (r.kind === 'curve') {
+      const color = nextColor(row.id);
+      if (!row.hidden) {
+        curves.push({
+          key: row.id, label: r.label, fn: r.fn as CurveItem['fn'], color, line: i + 1,
+          tMin: row.tMin ?? defTMin, tMax: row.tMax ?? defTMax,
+        });
+      }
+    }
+    if (r.kind === 'graph') {
+      const color = nextColor(row.id);
+      if (!row.hidden) graphs.push({ key: row.id, label: `y · line ${i + 1}`, fn: r.fn as GraphItem['fn'], color });
+    }
+    if (r.kind === 'value' && isFinite(r.value.re) && isFinite(r.value.im)) {
+      const color = nextColor(row.id);
+      if (!row.hidden) {
+        numbers.push({
+          key: row.id, label: r.name ?? fmtComplex(r.value), value: r.value, color,
+          drag: r.constant ? { lhsLatex: r.lhsLatex } : undefined,
+        });
+      }
+    }
   });
 
   return (
     <div className="shell">
       <TopBar />
       <div className="workspace">
-        <Sidebar results={results} />
-        <Graph plots={plots} />
+        <Sidebar results={results} curveColor={curveColor} />
+        <Graph plots={plots} curves={curves} numbers={numbers} graphs={graphs} />
       </div>
     </div>
   );

@@ -3,15 +3,18 @@ import { flushSync } from 'react-dom';
 import { useStore, type Row } from '../store';
 import type { LineResult } from '../math/compile';
 import { fmtComplex, fmtNum } from '../math/format';
+import { fmtT, parseT } from '../math/tvalue';
 import { MathInput } from './MathInput';
 import { SettingsPanel } from './SettingsPanel';
 import { FunctionsPanel } from './FunctionsPanel';
 
-export function Sidebar({ results }: { results: LineResult[] }) {
+export function Sidebar({ results, curveColor }: { results: LineResult[]; curveColor: Record<string, string> }) {
   const rows = useStore((s) => s.rows);
   const clearAll = useStore((s) => s.clearAll);
   const [showSettings, setShowSettings] = useState(false);
   const [showFunctions, setShowFunctions] = useState(false);
+  // Domain mode paints one surface: the first visible one.
+  const domainShown = rows.find((r, i) => results[i]?.kind === 'plot' && !r.hidden)?.id;
   const closeFunctions = useCallback(() => setShowFunctions(false), []);
 
   return (
@@ -55,16 +58,22 @@ export function Sidebar({ results }: { results: LineResult[] }) {
 
       <div className="cards">
         {rows.map((r, i) => (
-          <ExpressionCard key={r.id} row={r} index={i} result={results[i] ?? { kind: 'empty' }} />
+          <ExpressionCard
+            key={r.id} row={r} index={i} result={results[i] ?? { kind: 'empty' }} color={curveColor[r.id]}
+            notShown={r.id !== domainShown}
+          />
         ))}
       </div>
 
       <details className="cheatsheet">
         <summary>Cheat sheet</summary>
         <dl>
-          <dt>Variable</dt><dd><code>z</code> · constants <code>i</code> <code>e</code> <code>π</code> (type <code>pi</code>)</dd>
+          <dt>Variable</dt><dd><code>z</code>, or its parts <code>x</code> = Re z, <code>y</code> = Im z — mix freely: <code>x^2 + iy + z^2</code> · constants <code>i</code> <code>e</code> <code>π</code> (type <code>pi</code>)</dd>
           <dt>Constant</dt><dd><code>a = 2i + 3</code> · a real number gets a slider</dd>
           <dt>Plot</dt><dd><code>w = az^2</code> or just <code>az^2</code> · <code>w</code> is the output, so use it on as many lines as you like</dd>
+          <dt>Curve</dt><dd><code>z = cos(t) + i sin(t)</code> (or <code>z(s) = …</code>, or just an expression in <code>t</code>) · drawn in <strong>Parametric</strong> mode</dd>
+          <dt>Plane</dt><dd>curves, and every number (<code>2+i</code>, <code>a = 2i+2</code>) as a point or a vector</dd>
+          <dt>Real</dt><dd><code>y = real(zeta(x))</code>, <code>y = imag(zeta(x+i))</code> · x is real · drawn in <strong>Real</strong> mode</dd>
           <dt>Function</dt><dd><code>f(z) = z^2+1</code> then <code>f(z−1)</code></dd>
           <dt>Built-ins</dt><dd>sin cos tan sinh cosh exp ln log sqrt arg conj Re Im |z| · all of them under <strong>ƒ Functions</strong></dd>
           <dt>Special</dt><dd><code>z!</code> · <code>Gamma(z)</code> → Γ · <code>zeta(z)</code> → ζ (type the names)</dd>
@@ -75,10 +84,12 @@ export function Sidebar({ results }: { results: LineResult[] }) {
   );
 }
 
-function ExpressionCard({ row, index, result }: { row: Row; index: number; result: LineResult }) {
+function ExpressionCard({ row, index, result, color, notShown }: {
+  row: Row; index: number; result: LineResult; color?: string; notShown: boolean;
+}) {
   const rows = useStore((s) => s.rows);
   const focused = useStore((s) => s.focusId === row.id);
-  const vectorMode = useStore((s) => s.mode === 'vector');
+  const mode = useStore((s) => s.mode);
   const { setLatex, insertAfter, remove, setFocus, toggleHidden } = useStore.getState();
 
   const neighbour = (d: number) => rows[index + d];
@@ -99,6 +110,14 @@ function ExpressionCard({ row, index, result }: { row: Row; index: number; resul
           <button
             className={`swatch ${row.hidden ? 'off' : ''}`}
             title={row.hidden ? 'Show surface' : 'Hide surface'}
+            onClick={() => toggleHidden(row.id)}
+          />
+        )}
+        {(kind === 'curve' || kind === 'graph' || (kind === 'value' && (mode === 'plane' || mode === 'zw') && color)) && (
+          <button
+            className={`swatch curve ${row.hidden ? 'off' : ''}`}
+            style={row.hidden ? undefined : { background: color }}
+            title={`${row.hidden ? 'Show' : 'Hide'} ${kind === 'curve' ? 'curve' : kind === 'graph' ? 'graph' : 'on the plane'}`}
             onClick={() => toggleHidden(row.id)}
           />
         )}
@@ -131,7 +150,27 @@ function ExpressionCard({ row, index, result }: { row: Row; index: number; resul
           onMoveDown={() => neighbour(1) && setFocus(neighbour(1).id)}
         />
         {kind === 'value' && !isSlider && <div className="readout">= {fmtComplex(result.value)}</div>}
-        {kind === 'plot' && <div className="meta">{vectorMode ? 'vector field' : 'surface'} · {result.label}</div>}
+        {kind === 'plot' && (
+          <div className="meta">
+            {mode === 'vector' ? 'vector field' : mode === 'zw' ? 'map z → w' : 'surface'} · {result.label}
+            {(mode === 'parametric' || mode === 'plane' || mode === 'real') && <span className="meta-note"> · shown in the surface and vector modes</span>}
+            {mode === 'domain' && notShown && !row.hidden && <span className="meta-note"> · not shown: Domain paints the first visible surface</span>}
+          </div>
+        )}
+        {kind === 'curve' && (
+          <div className="meta">
+            curve · {result.label}
+            {mode === 'zw' && <> · z{String(index + 1).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[+d])}</>}
+            {mode !== 'parametric' && mode !== 'plane' && mode !== 'zw' && <span className="meta-note"> · shown in Parametric, Plane and z → w modes</span>}
+          </div>
+        )}
+        {kind === 'curve' && <TRange row={row} param={result.param} />}
+        {kind === 'graph' && (
+          <div className="meta">
+            graph · y = f(x)
+            {mode !== 'real' && <span className="meta-note"> · shown in Real mode</span>}
+          </div>
+        )}
         {kind === 'funcdef' && <div className="meta">function {result.name}</div>}
         {kind === 'error' && <div className="error-msg">{result.error}</div>}
         {isSlider && result.lhsLatex !== undefined && (
@@ -174,6 +213,47 @@ function Slider({ row, value, lhsLatex }: { row: Row; value: number; lhsLatex: s
         onChange={(e) => setLatex(row.id, `${lhsLatex}=${(+e.target.value).toFixed(decimals).replace(/\.?0+$/, '') || '0'}`)}
       />
       <input key={`max${max}`} className="bound" defaultValue={fmtNum(max)} onBlur={bound('max')} onKeyDown={blurOnEnter} />
+    </div>
+  );
+}
+
+// A curve's own interval: "a ≤ t ≤ b". An empty box means the default from the graph's t bar
+// (shown as placeholder); clearing a box goes back to it.
+function TRange({ row, param }: { row: Row; param: string }) {
+  const defMin = useStore((s) => s.settings.tMin);
+  const defMax = useStore((s) => s.settings.tMax);
+  const setTRange = useStore((s) => s.setTRange);
+  const commit = (which: 'tMin' | 'tMax') => (e: React.FocusEvent<HTMLInputElement>) => {
+    const text = e.target.value.trim();
+    const v = text ? parseT(text) : null;
+    const tMin = which === 'tMin' ? v : row.tMin ?? null;
+    const tMax = which === 'tMax' ? v : row.tMax ?? null;
+    if ((text && v === null) || (tMin ?? defMin) >= (tMax ?? defMax)) {
+      const old = row[which];
+      e.target.value = old == null ? '' : fmtT(old); // unreadable or empty interval: undo
+      return;
+    }
+    if (tMin !== (row.tMin ?? null) || tMax !== (row.tMax ?? null)) setTRange(row.id, tMin, tMax);
+  };
+  const box = (which: 'tMin' | 'tMax') => (
+    <input
+      key={`${which}${row[which] ?? ''}`}
+      className="bound"
+      defaultValue={row[which] == null ? '' : fmtT(row[which]!)}
+      placeholder={fmtT(which === 'tMin' ? defMin : defMax)}
+      onBlur={commit(which)}
+      onKeyDown={blurOnEnter}
+      aria-label={`${param} ${which === 'tMin' ? 'from' : 'to'}`}
+      title="Numbers or multiples of π (2pi, -pi/2). Leave empty for the default range."
+    />
+  );
+  return (
+    <div className="t-row">
+      {box('tMin')}
+      <span className="t-le">≤</span>
+      <span className="t-param">{param}</span>
+      <span className="t-le">≤</span>
+      {box('tMax')}
     </div>
   );
 }
