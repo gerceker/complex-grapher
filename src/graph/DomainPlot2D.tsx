@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type Complex from 'complex.js';
 import type { Settings } from '../store';
 import { View2DCanvas, type View2D } from './View2D';
+import { drawGraphs, type GraphItem } from './RealPlot2D';
+import { drawCurveLines, useSampledCurves } from './PlanePlot2D';
+import type { CurveItem } from './Parametric3D';
+import { useCurveDrawing } from './drawCurve';
 
 type Fn = (x: number, y: number) => Complex;
 export type DomainProbe = { label: string; x: number; y: number; w: Complex };
@@ -20,7 +24,9 @@ const BUDGET_MS = 14; // work per chunk before yielding
 type Img = { canvas: HTMLCanvasElement; x0: number; y1: number; wData: number; hData: number; fn: Fn; contours: boolean };
 type Job = { key: string; fn: Fn; contours: boolean; cancel: () => void };
 
-export function DomainPlot2D({ plot, settings, probe, onProbe }: {
+export function DomainPlot2D({ plot, graphs, curves, settings, probe, onProbe }: {
+  graphs: GraphItem[];
+  curves: CurveItem[];
   plot: { label: string; fn: Fn } | null;
   settings: Settings;
   probe: { x: number; y: number } | null;
@@ -85,11 +91,17 @@ export function DomainPlot2D({ plot, settings, probe, onProbe }: {
     timer = window.setTimeout(step);
   };
 
+  const sampled = useSampledCurves(curves);
+  const draw = useCurveDrawing();
+
   return (
     <View2DCanvas
       settings={settings}
       marker={probe}
-      deps={[plot, contours, version]}
+      deps={[plot, contours, version, graphs, sampled, draw.version]}
+      drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); }}
+      grab={draw.grab}
+      drawTop={draw.paint}
       drawUnder={(g, v) => {
         if (!plot) return;
         // Show the latest image (moved and scaled to the current view while a newer one builds).

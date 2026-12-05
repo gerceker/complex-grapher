@@ -34,10 +34,16 @@ export type View2D = {
 
 export type Marker = { x: number; y: number } | null;
 
-export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, deps, real = false, pane = 'z', names, grab }: {
-  /** A pointer-down at screen (sx, sy) may pick up something (a point) instead of sliding the
-   *  view: return what to do with the pointer's data position while it is held, or null. */
-  grab?: (sx: number, sy: number, v: View2D) => ((x: number, y: number, v: View2D) => void) | null;
+/** What a pointer-down picked up: move gets the pointer's data position, end the release. */
+export type Grab = { move: (x: number, y: number, v: View2D) => void; end?: () => void; cursor?: string };
+
+export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, deps, real = false, pane = 'z', names, grab, drawTop }: {
+  /** Drawn last, above the marker (e.g. a stroke being drawn). */
+  drawTop?: (g: CanvasRenderingContext2D, v: View2D) => void;
+  /** A pointer-down at screen (sx, sy) may pick up something (a point, or start a drawing)
+   *  instead of sliding the view: return what to do while it is held, or null. With hover = true
+   *  it is only asked which cursor to show, and must not start anything. */
+  grab?: (sx: number, sy: number, v: View2D, hover: boolean) => Grab | null;
   /** Which view of the settings it shows: the z plane (centerX/Y, range) or the w plane of z → w. */
   pane?: 'z' | 'w';
   /** Axis names instead of Re, Im (or x, y). */
@@ -79,7 +85,7 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     x0: -ox / scale, x1: (size.w - ox) / scale, y0: (oy - size.h) / scale, y1: oy / scale,
     C,
   };
-  const drag = useRef<{ px: number; py: number; cx: number; cy: number; move?: (x: number, y: number, v: View2D) => void } | null>(null);
+  const drag = useRef<{ px: number; py: number; cx: number; cy: number; grab?: Grab } | null>(null);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -166,6 +172,7 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
       g.strokeStyle = C.bg;
       g.stroke();
     }
+    drawTop?.(g, view);
     // `view` is rebuilt from these each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, size, marker, scale, ox, oy, R, C, real, pane, ...deps]);
@@ -174,13 +181,14 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const r = e.currentTarget.getBoundingClientRect();
-    const move = grab?.(e.clientX - r.left, e.clientY - r.top, view) ?? undefined;
-    drag.current = { px: e.clientX, py: e.clientY, cx: frame.cx, cy: frame.cy, move };
-    setDragging(!move);
-    if (!move) onHover(null);
+    const got = grab?.(e.clientX - r.left, e.clientY - r.top, view, false) ?? undefined;
+    drag.current = { px: e.clientX, py: e.clientY, cx: frame.cx, cy: frame.cy, grab: got };
+    setDragging(!got);
+    if (!got) onHover(null);
   };
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    drag.current?.grab?.end?.();
     drag.current = null;
     setDragging(false);
   };
@@ -188,8 +196,8 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     const d = drag.current;
     const r = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
-    if (d?.move) {
-      d.move((sx - ox) / scale, -(sy - oy) / scale, view);
+    if (d?.grab) {
+      d.grab.move((sx - ox) / scale, -(sy - oy) / scale, view);
       return;
     }
     if (d) {
@@ -198,7 +206,8 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
       return;
     }
     // Over something that can be picked up: show the move cursor.
-    e.currentTarget.style.cursor = grab?.(sx, sy, view) ? 'move' : '';
+    const g = grab?.(sx, sy, view, true);
+    e.currentTarget.style.cursor = g ? g.cursor ?? 'move' : '';
     onHover({ x: (sx - ox) / scale, y: -(sy - oy) / scale, sx, sy, v: view });
   };
 

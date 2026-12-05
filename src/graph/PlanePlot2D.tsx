@@ -2,7 +2,9 @@ import { useMemo } from 'react';
 import type Complex from 'complex.js';
 import { useStore, type Settings } from '../store';
 import type { CurveItem } from './Parametric3D';
+import { useCurveDrawing } from './drawCurve';
 import { View2DCanvas, drawArrow, outlined, type View2D } from './View2D';
+import { drawGraphs, type GraphItem } from './RealPlot2D';
 
 /** A complex number from the expression list, drawn as a point or as a vector from 0. */
 /** drag: set when the number is a constant on its line (a = 2 + i), so it can be dragged; the
@@ -24,9 +26,11 @@ export function grabNumber(numbers: NumberItem[], sx: number, sy: number, v: Vie
   if (!best) return null;
   const { key, drag } = best;
   const dx = best.value.re - (sx - v.ox) / v.scale, dy = best.value.im + (sy - v.oy) / v.scale;
-  return (x: number, y: number, view: View2D) => {
-    const value = complexLatex(x + dx, y + dy, view.scale);
-    useStore.getState().setLatex(key, drag!.lhsLatex !== undefined ? `${drag!.lhsLatex}=${value}` : value);
+  return {
+    move: (x: number, y: number, view: View2D) => {
+      const value = complexLatex(x + dx, y + dy, view.scale);
+      useStore.getState().setLatex(key, drag!.lhsLatex !== undefined ? `${drag!.lhsLatex}=${value}` : value);
+    },
   };
 }
 
@@ -43,58 +47,80 @@ function complexLatex(re: number, im: number, scale: number) {
 }
 
 const SAMPLES = 2000;
-const HIT_PX = 10; // how close the pointer must be to pick something
 
-export function PlanePlot2D({ curves, numbers, settings, probe, onProbe }: {
-  curves: CurveItem[];
-  numbers: NumberItem[];
-  settings: Settings;
-  probe: { x: number; y: number } | null;
-  onProbe: (p: PlaneProbe | null) => void;
-}) {
-  // Curves are sampled once per curve (each over its own t interval), independent of
-  // panning and zooming.
-  const sampled = useMemo(
+export type SampledCurve = { c: CurveItem; ts: Float64Array; xs: Float64Array; ys: Float64Array };
+
+/** Curves sampled once each (over its own t interval), independent of panning and zooming. */
+export function useSampledCurves(curves: CurveItem[]): SampledCurve[] {
+  return useMemo(
     () =>
       curves.map((c) => {
         const { tMin, tMax } = c;
         const ts = new Float64Array(SAMPLES + 1), xs = new Float64Array(SAMPLES + 1), ys = new Float64Array(SAMPLES + 1);
         for (let i = 0; i <= SAMPLES; i++) {
           const t = tMin + ((tMax - tMin) * i) / SAMPLES;
-          const z = c.fn(t);
-          ts[i] = t; xs[i] = z.re; ys[i] = z.im;
+          let z: Complex | null = null;
+          try { z = c.fn(t); } catch { /* a gap */ }
+          ts[i] = t; xs[i] = z ? z.re : NaN; ys[i] = z ? z.im : NaN;
         }
         return { c, ts, xs, ys };
       }),
     [curves]
   );
+}
+
+/** Draws the curves, breaking the line where z(t) is undefined or jumps across the screen (poles).
+ *  halo: a light outline under each, to keep it visible on a coloured background. */
+export function drawCurveLines(g: CanvasRenderingContext2D, v: View2D, sampled: SampledCurve[], halo = false) {
+  g.save();
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  const jump = Math.max(v.w, v.h) * 0.6;
+  for (const { c, xs, ys } of sampled) {
+    g.beginPath();
+    let pen = false, lx = 0, ly = 0;
+    for (let i = 0; i <= SAMPLES; i++) {
+      if (!isFinite(xs[i]) || !isFinite(ys[i])) { pen = false; continue; }
+      const X = v.px(xs[i]), Y = v.py(ys[i]);
+      if (pen && Math.hypot(X - lx, Y - ly) < jump) g.lineTo(X, Y);
+      else g.moveTo(X, Y);
+      pen = true; lx = X; ly = Y;
+    }
+    if (halo) {
+      g.strokeStyle = 'rgba(255,255,255,0.85)';
+      g.lineWidth = 5;
+      g.stroke();
+    }
+    g.strokeStyle = c.color;
+    g.lineWidth = 2.6;
+    g.stroke();
+  }
+  g.restore();
+}
+const HIT_PX = 10; // how close the pointer must be to pick something
+
+export function PlanePlot2D({ curves, numbers, graphs, settings, probe, onProbe }: {
+  curves: CurveItem[];
+  graphs: GraphItem[];
+  numbers: NumberItem[];
+  settings: Settings;
+  probe: { x: number; y: number } | null;
+  onProbe: (p: PlaneProbe | null) => void;
+}) {
+  const sampled = useSampledCurves(curves);
   const asVectors = settings.numberStyle === 'vector';
+  const draw = useCurveDrawing();
 
   return (
     <View2DCanvas
       settings={settings}
       marker={probe}
-      deps={[sampled, numbers, asVectors]}
-      grab={(sx, sy, v) => grabNumber(numbers, sx, sy, v)}
+      deps={[sampled, numbers, asVectors, draw.version, graphs]}
+      grab={(sx, sy, v, hover) => grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
+      drawTop={draw.paint}
       drawOver={(g, v) => {
-        // Curves: break the line where z(t) is undefined or jumps across the screen (poles).
-        g.lineWidth = 2.6;
-        g.lineJoin = 'round';
-        g.lineCap = 'round';
-        const jump = Math.max(v.w, v.h) * 0.6;
-        for (const { c, xs, ys } of sampled) {
-          g.strokeStyle = c.color;
-          g.beginPath();
-          let pen = false, lx = 0, ly = 0;
-          for (let i = 0; i <= SAMPLES; i++) {
-            if (!isFinite(xs[i]) || !isFinite(ys[i])) { pen = false; continue; }
-            const X = v.px(xs[i]), Y = v.py(ys[i]);
-            if (pen && Math.hypot(X - lx, Y - ly) < jump) g.lineTo(X, Y);
-            else g.moveTo(X, Y);
-            pen = true; lx = X; ly = Y;
-          }
-          g.stroke();
-        }
+        drawGraphs(g, v, graphs);
+        drawCurveLines(g, v, sampled);
 
         // Numbers: a dot, or an arrow from 0, with the name next to it.
         g.font = '600 12px "Space Grotesk Variable", sans-serif';

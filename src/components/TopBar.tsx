@@ -29,7 +29,7 @@ export function TopBar() {
 
       <div className="topbar-right">
         <div className="topbar-hint">
-          {['vector', 'plane', 'real', 'domain', 'zw'].includes(MODES[mode].kind) ? 'drag · move   scroll · zoom at cursor   hover · probe' : 'drag · orbit   scroll · zoom domain   right-drag · pan'}
+          {['vector', 'plane', 'real', 'domain', 'zw'].includes(MODES[mode].kind) ? 'drag · move   scroll · zoom at cursor   hover · probe' : MODES[mode].kind === 'surface' ? 'drag · orbit   scroll · zoom at cursor   right-drag · slide' : 'drag · orbit   scroll · zoom domain   right-drag · pan'}
         </div>
         <button
           className="theme-btn"

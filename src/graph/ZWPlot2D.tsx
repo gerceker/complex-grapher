@@ -3,12 +3,13 @@ import Complex from 'complex.js';
 import { useStore, type Settings } from '../store';
 import type { CurveItem } from './Parametric3D';
 import { grabNumber, type NumberItem } from './PlanePlot2D';
+import { useCurveDrawing } from './drawCurve';
 import { View2DCanvas, drawArrow, outlined, viewScale, type View2D } from './View2D';
 
 // z → w mode: two planes side by side. The left one is the z plane with the curves z(t) (and
 // the numbers of the list); the right one is the w plane with their images f(z(t)) under every
-// visible function. A curve and its images share a colour; a curve on line n is called zₙ and
-// its image under f is labelled f(zₙ). With several functions, each one's images get their own
+// visible function. A curve and its images share a colour; a curve keeps its name (C, C₁, … by
+// default, or its own) and its image under f is labelled f(C₁). With several functions, each one's images get their own
 // dash pattern. Hovering a point of a curve (or of an image) marks it in both planes.
 
 type Fn = (x: number, y: number) => Complex;
@@ -37,7 +38,7 @@ function functionNames(fns: ZWFunction[]) {
 function sample(curves: CurveItem[], fns: ZWFunction[]): Sampled[] {
   const fnames = functionNames(fns);
   return curves.map((c) => {
-    const name = `z${sub(c.line ?? 0)}`;
+    const name = c.name ?? `z${sub(c.line ?? 0)}`;
     const ts = new Float64Array(SAMPLES + 1);
     const z: Track = { xs: new Float64Array(SAMPLES + 1), ys: new Float64Array(SAMPLES + 1) };
     for (let i = 0; i <= SAMPLES; i++) {
@@ -79,7 +80,8 @@ export function fitWView(curves: CurveItem[], fns: ZWFunction[], numbers: Number
   const q = (a: number[], p: number) => a[Math.min(a.length - 1, Math.floor(p * (a.length - 1)))];
   xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
   const x0 = q(xs, 0.02), x1 = q(xs, 0.98), y0 = q(ys, 0.02), y1 = q(ys, 0.98);
-  const range = Math.max(1e-6, (Math.max(x1 - x0, y1 - y0) / 2) * 1.2);
+  // Within the w plane's zoom limits (see Graph), so the wheel can carry on from here.
+  const range = Math.min(1e15, Math.max(1e-9, (Math.max(x1 - x0, y1 - y0) / 2) * 1.2));
   return { wCenterX: (x0 + x1) / 2, wCenterY: (y0 + y1) / 2, wRange: range };
 }
 
@@ -101,6 +103,7 @@ export function ZWPlot2D({ curves, fns, numbers, settings, onProbe }: {
   );
   const [pick, setPick] = useState<Pick | null>(null);
   const asVectors = settings.numberStyle === 'vector';
+  const draw = useCurveDrawing();
 
   const report = (p: Pick | null) => {
     setPick(p);
@@ -137,8 +140,9 @@ export function ZWPlot2D({ curves, fns, numbers, settings, onProbe }: {
           settings={settings}
           names={['Re z', 'Im z']}
           marker={markZ && isFinite(markZ.x) && isFinite(markZ.y) ? markZ : null}
-          deps={[sampled, nums]}
-          grab={(sx, sy, v) => grabNumber(numbers, sx, sy, v)}
+          deps={[sampled, nums, draw.version]}
+          grab={(sx, sy, v, hover) => grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
+          drawTop={draw.paint}
           drawOver={(g, v) => {
             const placed: Box[] = [];
             for (const s of sampled) drawTrack(g, v, s.z, s.c.color, [], s.name, placed);

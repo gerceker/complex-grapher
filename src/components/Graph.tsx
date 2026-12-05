@@ -35,6 +35,16 @@ type Probe = {
 const VIS_R = 3;
 const VIS_H = 4.5;
 const MIN_RANGE = 1e-3, MAX_RANGE = 1e4;
+// The w plane of z → w holds images, which can be enormous (e^z, ζ on a long curve) or tiny.
+export const W_MIN_RANGE = 1e-9, W_MAX_RANGE = 1e15;
+/** Zoom by f within [lo, hi]. A view already outside (e.g. after "fit") may only move back
+ *  towards the limits, never jump to them. */
+function zoomRange(cur: number, f: number, lo: number, hi: number) {
+  const next = cur * f;
+  if (f > 1 && next > hi) return Math.max(cur, hi);
+  if (f < 1 && next < lo) return Math.min(cur, lo);
+  return next;
+}
 
 // Wheel and +/- buttons: scale the visible domain. With an anchor (2D view only),
 // the point under the cursor stays put; otherwise the view centre does.
@@ -58,14 +68,14 @@ function useDomainZoom() {
       const a = anchor.current;
       if (pane.current === 'w') {
         // The w plane of z → w mode has its own view.
-        const range = Math.min(MAX_RANGE, Math.max(MIN_RANGE, settings.wRange * f));
+        const range = zoomRange(settings.wRange, f, W_MIN_RANGE, W_MAX_RANGE);
         const k = range / settings.wRange;
         return setSettings({
           wRange: range,
           ...(a && { wCenterX: a.x + (settings.wCenterX - a.x) * k, wCenterY: a.y + (settings.wCenterY - a.y) * k }),
         });
       }
-      const range = Math.min(MAX_RANGE, Math.max(MIN_RANGE, settings.range * f));
+      const range = zoomRange(settings.range, f, MIN_RANGE, MAX_RANGE);
       const k = range / settings.range;
       setSettings({
         range,
@@ -79,17 +89,23 @@ function useDomainZoom() {
   }, []);
 }
 
-export function Graph({ plots, curves, numbers, graphs }: {
+const NO_CURVES: CurveItem[] = []; // one array, so memos keyed on the curves don't rebuild
+
+export function Graph({ plots, curves: allCurves, numbers, graphs }: {
   plots: PlotItem[]; curves: CurveItem[]; numbers: NumberItem[]; graphs: GraphItem[];
 }) {
   const settings = useStore((s) => s.settings);
-  const mode = MODES[useStore((s) => s.mode)];
+  const modeKey = useStore((s) => s.mode);
+  const mode = MODES[modeKey];
+  // The Curves switch of the 2D modes: off hides the curves (and in z → w their images).
+  const curves = mode.kind !== 'curve' && settings.curvesOff[modeKey] ? NO_CURVES : allCurves;
   const resetView = useStore((s) => s.resetView);
   const theme = useStore((s) => s.theme);
   const pal = SCENE[theme];
   const [probe, setProbe] = useState<Probe | null>(null);
   const zoom = useDomainZoom();
   const stageRef = useRef<HTMLElement>(null);
+  const three = useRef<ThreeRefs | null>(null);
 
   useEffect(() => {
     const el = stageRef.current!;
@@ -103,6 +119,8 @@ export function Graph({ plots, curves, numbers, graphs }: {
         const { pane, at } = zwPaneAt(el.getBoundingClientRect(), e.clientX, e.clientY, st);
         return zoom(factor, at, pane);
       }
+      // 3D surfaces: towards the point of the surface (or of the plane) under the pointer.
+      if (k === 'surface') return zoom(factor, anchor3D(three.current, el.getBoundingClientRect(), e.clientX, e.clientY, st, MODES[m]));
       if (k !== 'vector' && k !== 'plane' && k !== 'real' && k !== 'domain') return zoom(factor);
       // 2D: zoom towards the cursor (same view transform as VectorPlot2D).
       const r = el.getBoundingClientRect();
@@ -113,7 +131,78 @@ export function Graph({ plots, curves, numbers, graphs }: {
       });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+
+    // 3D surface modes: a right drag (or shift + left drag) slides the surface through the box,
+    // which stays where it is: the point of the complex plane grabbed stays under the pointer.
+    // Captured before the orbit controls see it (they still rotate with a plain left drag).
+    let slide: { id: number; p0: THREE.Vector3; c0: { x: number; y: number }; raf: number; next?: { x: number; y: number } } | null = null;
+    const planeAt = (clientX: number, clientY: number) => {
+      const t = three.current;
+      if (!t) return null;
+      const r = el.getBoundingClientRect();
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), t.camera);
+      return rc.ray.intersectPlane(new THREE.Plane(UP, 0), new THREE.Vector3());
+    };
+    const onDown = (e: PointerEvent) => {
+      const { mode: m, settings: st } = useStore.getState();
+      if (MODES[m].kind !== 'surface') return;
+      if (!(e.button === 2 || (e.button === 0 && e.shiftKey))) return;
+      if (!(e.target as HTMLElement).closest('canvas')) return;
+      const p0 = planeAt(e.clientX, e.clientY);
+      if (!p0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      slide = { id: e.pointerId, p0, c0: { x: st.centerX, y: st.centerY }, raf: 0 };
+      el.classList.add('sliding');
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!slide || e.pointerId !== slide.id) return;
+      e.stopPropagation();
+      const p = planeAt(e.clientX, e.clientY);
+      if (!p) return;
+      const sx = VIS_R / useStore.getState().settings.range;
+      // Keep the move within a few box widths per drag, for rays close to the horizon.
+      const lim = 4 * VIS_R;
+      const dx = Math.max(-lim, Math.min(lim, slide.p0.x - p.x)), dy = Math.max(-lim, Math.min(lim, slide.p0.y - p.y));
+      slide.next = { x: slide.c0.x + dx / sx, y: slide.c0.y + dy / sx };
+      if (!slide.raf) {
+        slide.raf = requestAnimationFrame(() => {
+          if (!slide) return;
+          slide.raf = 0;
+          if (slide.next) useStore.getState().setSettings({ centerX: slide.next.x, centerY: slide.next.y });
+        });
+      }
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!slide || e.pointerId !== slide.id) return;
+      e.stopPropagation();
+      if (slide.raf) cancelAnimationFrame(slide.raf);
+      if (slide.next) useStore.getState().setSettings({ centerX: slide.next.x, centerY: slide.next.y });
+      slide = null;
+      el.classList.remove('sliding');
+    };
+    // In the 3D modes the right button drags (slides the surface, or pans the curves' camera):
+    // no browser menu on the canvas.
+    const onMenu = (e: MouseEvent) => {
+      const k = MODES[useStore.getState().mode].kind;
+      // While a slide holds the pointer, the event's target is the stage itself rather than the canvas.
+      if ((k === 'surface' || k === 'curve') && (e.target === el || (e.target as HTMLElement).closest('canvas'))) e.preventDefault();
+    };
+    el.addEventListener('contextmenu', onMenu);
+    el.addEventListener('pointerdown', onDown, true);
+    el.addEventListener('pointermove', onMove, true);
+    el.addEventListener('pointerup', onUp, true);
+    el.addEventListener('pointercancel', onUp, true);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('contextmenu', onMenu);
+      el.removeEventListener('pointerdown', onDown, true);
+      el.removeEventListener('pointermove', onMove, true);
+      el.removeEventListener('pointerup', onUp, true);
+      el.removeEventListener('pointercancel', onUp, true);
+    };
   }, [zoom]);
 
   const sx = VIS_R / settings.range;
@@ -139,15 +228,15 @@ export function Graph({ plots, curves, numbers, graphs }: {
   return (
     <main className="stage" ref={stageRef}>
       {mode.kind === 'vector' ? (
-        <VectorPlot2D plots={plots} settings={settings} probe={probe} onProbe={setProbe} />
+        <VectorPlot2D plots={plots} graphs={graphs} curves={curves} settings={settings} probe={probe} onProbe={setProbe} />
       ) : domainMode ? (
-        <DomainPlot2D plot={plots[0] ?? null} settings={settings} probe={probe} onProbe={setProbe} />
+        <DomainPlot2D plot={plots[0] ?? null} graphs={graphs} curves={curves} settings={settings} probe={probe} onProbe={setProbe} />
       ) : realMode ? (
         <RealPlot2D graphs={graphs} settings={settings} probe={probe} onProbe={onRealProbe} />
       ) : zwMode ? (
         <ZWPlot2D curves={curves} fns={plots} numbers={numbers} settings={settings} onProbe={setZwProbe} />
       ) : planeMode ? (
-        <PlanePlot2D curves={curves} numbers={numbers} settings={settings} probe={probe} onProbe={setProbe} />
+        <PlanePlot2D curves={curves} numbers={numbers} graphs={graphs} settings={settings} probe={probe} onProbe={setProbe} />
       ) : (
         <Canvas
           dpr={[1, 2]}
@@ -163,7 +252,7 @@ export function Graph({ plots, curves, numbers, graphs }: {
             <ParametricScene curves={curves} settings={settings} pal={pal} onProbe={onCurveProbe} />
           ) : (
             /* Data coordinates inside, scaled so the box has a fixed size on screen. */
-            <group scale={[sx, sx, box.sz]}>
+            <group scale={[sx, sx, box.sz]} position={[-settings.centerX * sx, -settings.centerY * sx, 0]}>
               <Axes settings={settings} mode={mode} pal={pal} />
               {plots.map((p) => (
                 <Surface key={p.key} plot={p} settings={settings} mode={mode} box={box} onProbe={setProbe} />
@@ -176,7 +265,9 @@ export function Graph({ plots, curves, numbers, graphs }: {
               <meshBasicMaterial color={pal.marker} />
             </mesh>
           )}
-          <OrbitControls makeDefault enableDamping dampingFactor={0.12} enableZoom={false} />
+          {/* Surfaces slide through the box instead (right drag, see above); curves keep the camera pan. */}
+          <OrbitControls makeDefault enableDamping dampingFactor={0.12} enableZoom={false} enablePan={curveMode} />
+          <ThreeHandle into={three} />
           {curveMode ? (
             // (t, x, y): look more from the side so t runs left to right across the screen.
             <CameraRig
@@ -205,19 +296,19 @@ export function Graph({ plots, curves, numbers, graphs }: {
         </button>
       </div>
 
-      {curveMode || planeMode || zwMode ? <ParamBar variant={zwMode ? 'zw' : planeMode ? 'plane' : 'curve'} /> : <div className="domain-badge">
+      {curveMode || planeMode || zwMode ? <ParamBar variant={zwMode ? 'zw' : planeMode ? 'plane' : 'curve'} /> : <div className="badge-row"><div className="domain-badge">
         {realMode
           ? `centre (${fmtNum(settings.centerX)}, ${fmtNum(settings.centerY)}) · ±${fmtNum(settings.range)}`
           : mode.kind === 'vector' || domainMode
           ? `centre ${fmtComplex({ re: settings.centerX, im: settings.centerY } as Complex)} · ±${fmtNum(settings.range)}`
-          : `|Re z|, |Im z| ≤ ${fmtNum(settings.range)}`}
+          : `centre ${fmtComplex({ re: settings.centerX, im: settings.centerY } as Complex)} · ±${fmtNum(settings.range)}`}
         {!realMode && <>&nbsp;·&nbsp;{' '}</>}
         {realMode ? null : domainMode
           ? (plots.length ? `line ${plots[0].line}${plots.length > 1 ? ' (the first visible surface)' : ''}` : 'no surface to show')
           : mode.kind === 'vector'
           ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}`
           : `${mode.signed ? `|${mode.heightLabel}|` : mode.heightLabel} ≤ ${fmtNum(settings.maxHeight)}`}
-      </div>}
+      </div>{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
 
       <div className="legend">
         {curveMode || planeMode || realMode || zwMode ? (
@@ -242,13 +333,13 @@ export function Graph({ plots, curves, numbers, graphs }: {
             </>
           ) : realMode ? (
             <>
-              <div><span className="k">graphs</span> y = f(x), x real</div>
+              <div><span className="k">graphs</span> y = f(x), x = f(y)</div>
               <div><span className="k">drawn</span> where y is real</div>
             </>
           ) : zwMode ? (
             <>
-              <div><span className="k">left</span> curves zₙ (line n) and numbers</div>
-              <div><span className="k">right</span> their images f(zₙ), same colour</div>
+              <div><span className="k">left</span> curves C, C₁, … and numbers</div>
+              <div><span className="k">right</span> their images f(C₁), same colour</div>
             </>
           ) : planeMode ? (
             <>
@@ -339,6 +430,56 @@ export function Graph({ plots, curves, numbers, graphs }: {
 
 // Parametric and Plane modes: the t interval, plus which way the axes go (Parametric)
 // or how numbers are drawn (Plane).
+/** Curves on/off in the current 2D mode (Plane, z → w, Domain, Vector); on by default. */
+function CurvesButton() {
+  const modeKey = useStore((st) => st.mode);
+  const off = useStore((st) => !!st.settings.curvesOff[modeKey]);
+  const set = useStore((st) => st.setSettings);
+  return (
+    <button
+      className={`draw-btn curves-btn ${off ? '' : 'on'}`}
+      aria-pressed={!off}
+      title={off ? 'Curves are hidden in this mode: show them' : 'Hide the curves in this mode'}
+      onClick={() => set({ curvesOff: { ...useStore.getState().settings.curvesOff, [modeKey]: !off } })}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 17c3-9 6-9 9 0s6 9 9 0" />{off && <path d="M4 4l16 16" />}
+      </svg>
+      Curves
+    </button>
+  );
+}
+
+/** Draw mode on/off (Plane, z → w, Domain and Vector modes): a drag on the z plane draws a curve. */
+function DrawButton() {
+  const drawing = useStore((st) => st.drawing);
+  const setDrawing = useStore((st) => st.setDrawing);
+  // Escape leaves draw mode (unless typing in a field, where Escape means something else).
+  useEffect(() => {
+    if (!drawing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !(e.target as HTMLElement).closest?.('math-field, input')) setDrawing(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawing, setDrawing]);
+  return (
+    <button
+      className={`draw-btn ${drawing ? 'on' : ''}`}
+      aria-pressed={drawing}
+      title={drawing
+        ? 'Drawing: drag on the z plane to draw a curve; it becomes z = Σ cₖ e^{ikt} when you let go (Esc to stop)'
+        : 'Draw a curve on the z plane with the mouse; it is turned into a parametric curve z(t)'}
+      onClick={() => setDrawing(!drawing)}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+      Draw
+    </button>
+  );
+}
+
 function ParamBar({ variant }: { variant: 'curve' | 'plane' | 'zw' }) {
   const plane = variant !== 'curve';
   const s = useStore((st) => st.settings);
@@ -389,6 +530,7 @@ function ParamBar({ variant }: { variant: 'curve' | 'plane' | 'zw' }) {
           </button>
         ))}
       </div>}
+      {plane && <><CurvesButton /><DrawButton /></>}
       <span className="param-range">
         {variant === 'zw' ? null
           : plane ? `centre ${fmtComplex({ re: s.centerX, im: s.centerY } as Complex)} · ±${fmtNum(s.range)}` : `|Re|, |Im| ≤ ${fmtNum(s.range)}`}
@@ -446,12 +588,12 @@ function Surface({ plot, settings, mode, box, onProbe }: {
     if (!v.ok) return;
     const k = VIS_R / settings.range;
     const h = Math.max(box.zMin, Math.min(v.height, settings.maxHeight)) * box.sz;
-    onProbe({ label: plot.label, x: p.x, y: p.y, w, world: [p.x * k, p.y * k, h] });
+    onProbe({ label: plot.label, x: p.x, y: p.y, w, world: [(p.x - settings.centerX) * k, (p.y - settings.centerY) * k, h] });
   };
 
   return (
     <group>
-      <mesh geometry={geo} onPointerMove={onMove} onPointerOut={() => onProbe(null)}>
+      <mesh geometry={geo} userData={{ surface: true }} onPointerMove={onMove} onPointerOut={() => onProbe(null)}>
         <meshPhongMaterial vertexColors side={THREE.DoubleSide} shininess={40} specular="#2a2a2a" clippingPlanes={clip} />
       </mesh>
     </group>
@@ -474,20 +616,28 @@ function lines(points: number[]) {
 }
 
 function Axes({ settings, mode, pal }: { settings: Settings; mode: Mode; pal: ScenePalette }) {
-  const { range: R, maxHeight: H, grid } = settings;
+  const { range: R, maxHeight: H, grid, centerX: cx, centerY: cy } = settings;
   const signed = mode.signed;
   // The complex plane (grid, Re/Im axes, their numbers) is always at height 0; in signed
-  // modes the box extends below it down to zMin = −cap.
+  // modes the box extends below it down to zMin = −cap. The box covers centre ± R; the Re and
+  // Im axes run through 0, or along the nearest side of the box when 0 is outside it.
   const z0 = 0;
   const zMin = signed ? -H : 0;
 
   const data = useMemo(() => {
+    const x0 = cx - R, x1 = cx + R, y0 = cy - R, y1 = cy + R;
+    const ax = Math.max(x0, Math.min(x1, 0)), ay = Math.max(y0, Math.min(y1, 0));
+    const origin = ax === 0 && ay === 0;
     const { step, minor } = niceStep(R);
+    const isMajor = (t: number) => Math.abs(t / step - Math.round(t / step)) < 1e-6;
     const minorPts: number[] = [], majorPts: number[] = [];
-    for (let k = Math.ceil(-R / minor); k * minor <= R + 1e-9; k++) {
+    for (let k = Math.ceil(x0 / minor); k * minor <= x1 + 1e-9 * R; k++) {
       const t = k * minor;
-      const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
-      (major ? majorPts : minorPts).push(t, -R, z0, t, R, z0, -R, t, z0, R, t, z0);
+      (isMajor(t) ? majorPts : minorPts).push(t, y0, z0, t, y1, z0);
+    }
+    for (let k = Math.ceil(y0 / minor); k * minor <= y1 + 1e-9 * R; k++) {
+      const t = k * minor;
+      (isMajor(t) ? majorPts : minorPts).push(x0, t, z0, x1, t, z0);
     }
     const ticks: LabelItem[] = [];
     const off = R * 0.06;
@@ -495,30 +645,35 @@ function Axes({ settings, mode, pal }: { settings: Settings; mode: Mode; pal: Sc
     // a short tick mark across the axis.
     const tickMarks: number[] = [];
     const tl = off * 0.35;
-    for (let k = Math.ceil(-R / step); k * step <= R + 1e-9; k++) {
+    for (let k = Math.ceil(x0 / step); k * step <= x1 + 1e-9 * R; k++) {
       const t = tidy(k * step);
-      if (t === 0) continue;
-      ticks.push({ p: [t, -off, z0], text: fmtNum(t), cls: 'tick' });
-      ticks.push({ p: [off, t, z0], text: t === 1 ? 'i' : t === -1 ? '−i' : `${fmtNum(t)}i`, cls: 'tick' });
-      tickMarks.push(t, -tl, z0, t, tl, z0, -tl, t, z0, tl, t, z0);
+      if (t === 0 && origin) continue;
+      ticks.push({ p: [t, ay - off, z0], text: fmtNum(t), cls: 'tick' });
+      tickMarks.push(t, ay - tl, z0, t, ay + tl, z0);
     }
-    ticks.push({ p: [off * 0.7, -off * 0.7, z0], text: '0', cls: 'tick' });
+    for (let k = Math.ceil(y0 / step); k * step <= y1 + 1e-9 * R; k++) {
+      const t = tidy(k * step);
+      if (t === 0 && origin) continue;
+      ticks.push({ p: [ax + off, t, z0], text: t === 1 ? 'i' : t === -1 ? '−i' : t === 0 ? '0' : `${fmtNum(t)}i`, cls: 'tick' });
+      tickMarks.push(ax - tl, t, z0, ax + tl, t, z0);
+    }
+    if (origin) ticks.push({ p: [off * 0.7, -off * 0.7, z0], text: '0', cls: 'tick' });
     const zs = niceStep((H - zMin) / 1.2).step;
     for (let k = Math.ceil(zMin / zs); k * zs <= H + 1e-9; k++) {
-      ticks.push({ p: [-R - off, -R - off, tidy(k * zs)], text: fmtNum(tidy(k * zs)), cls: 'tick' });
+      ticks.push({ p: [x0 - off, y0 - off, tidy(k * zs)], text: fmtNum(tidy(k * zs)), cls: 'tick' });
     }
-    ticks.push({ p: [R * 1.14, 0, z0], text: 'Re', cls: 'axis-name' });
-    ticks.push({ p: [0, R * 1.14, z0], text: 'Im', cls: 'axis-name' });
-    ticks.push({ p: [0, 0, H * 1.08], text: mode.heightLabel, cls: 'axis-name' });
+    ticks.push({ p: [x1 + R * 0.14, ay, z0], text: 'Re', cls: 'axis-name' });
+    ticks.push({ p: [ax, y1 + R * 0.14, z0], text: 'Im', cls: 'axis-name' });
+    ticks.push({ p: [ax, ay, H * 1.08], text: mode.heightLabel, cls: 'axis-name' });
     return {
       minor: lines(minorPts),
       major: lines(majorPts),
       frame: new THREE.EdgesGeometry(new THREE.BoxGeometry(2 * R, 2 * R, H - zMin)),
-      axes: lines([-R, 0, z0, R, 0, z0, 0, -R, z0, 0, R, z0, 0, 0, zMin, 0, 0, H, ...tickMarks]),
-      riser: lines([-R, -R, zMin, -R, -R, H]),
+      axes: lines([x0, ay, z0, x1, ay, z0, ax, y0, z0, ax, y1, z0, ax, ay, zMin, ax, ay, H, ...tickMarks]),
+      riser: lines([x0, y0, zMin, x0, y0, H]),
       ticks,
     };
-  }, [R, H, z0, zMin, mode.heightLabel]);
+  }, [R, H, cx, cy, z0, zMin, mode.heightLabel]);
 
   useEffect(() => () => {
     data.minor.dispose(); data.major.dispose(); data.frame.dispose(); data.axes.dispose(); data.riser.dispose();
@@ -530,7 +685,7 @@ function Axes({ settings, mode, pal }: { settings: Settings; mode: Mode; pal: Sc
         <>
           <lineSegments geometry={data.minor}><lineBasicMaterial color={pal.gridMinor} /></lineSegments>
           <lineSegments geometry={data.major}><lineBasicMaterial color={pal.gridMajor} /></lineSegments>
-          <lineSegments geometry={data.frame} position-z={(H + zMin) / 2}><lineBasicMaterial color={pal.frame} /></lineSegments>
+          <lineSegments geometry={data.frame} position={[cx, cy, (H + zMin) / 2]}><lineBasicMaterial color={pal.frame} /></lineSegments>
         </>
       )}
       <lineSegments geometry={data.axes}><lineBasicMaterial color={pal.axis} /></lineSegments>
@@ -538,6 +693,37 @@ function Axes({ settings, mode, pal }: { settings: Settings; mode: Mode; pal: Sc
       <Labels items={data.ticks} />
     </group>
   );
+}
+
+type ThreeRefs = { camera: THREE.Camera; scene: THREE.Scene };
+
+/** Hands the camera and scene to code outside the canvas (the wheel listener). */
+function ThreeHandle({ into }: { into: React.MutableRefObject<ThreeRefs | null> }) {
+  const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
+  useEffect(() => { into.current = { camera, scene }; return () => { into.current = null; }; }, [camera, scene, into]);
+  return null;
+}
+
+const UP = new THREE.Vector3(0, 0, 1);
+/** The data point (Re z, Im z) under the pointer in a 3D surface mode: where the ray from the
+ *  camera meets a visible part of a surface, else the complex plane (height 0). Kept inside the
+ *  view square, so a ray towards the horizon doesn't throw the view far away. */
+function anchor3D(t: ThreeRefs | null, r: DOMRect, clientX: number, clientY: number, st: Settings, mode: Mode): Anchor | undefined {
+  if (!t) return undefined;
+  const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(ndc, t.camera);
+  const box = boxOf(st, mode);
+  const meshes: THREE.Object3D[] = [];
+  t.scene.traverse((o) => { if (o.userData.surface && o.visible) meshes.push(o); });
+  const hit = rc.intersectObjects(meshes, false)
+    .find((h) => h.point.z <= box.worldTop + 1e-6 && h.point.z >= box.worldBottom - 1e-6);
+  const p = hit?.point ?? rc.ray.intersectPlane(new THREE.Plane(UP, 0), new THREE.Vector3());
+  if (!p) return undefined;
+  const sx = VIS_R / st.range;
+  const clamp = (v: number) => Math.max(-VIS_R, Math.min(VIS_R, v));
+  return { x: st.centerX + clamp(p.x) / sx, y: st.centerY + clamp(p.y) / sx };
 }
 
 function CameraRig({ targetZ, radius, dir: d = [1.1, -1.35, 0.9] }: {

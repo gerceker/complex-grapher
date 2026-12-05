@@ -10,7 +10,7 @@
 //   y = Re(ζ(x))      real graph            -> x is a real number here; drawn where y is real
 import { ComputeEngine } from '@cortex-js/compute-engine';
 import Complex from 'complex.js';
-import { factorial, gamma, zeta } from './special';
+import { erf, erfc, factorial, gamma, zeta } from './special';
 
 type Json = unknown;
 type Env = Record<string, Complex>;
@@ -23,8 +23,9 @@ export type LineResult =
   | { kind: 'value'; value: Complex; name?: string; lhsLatex?: string; slider: boolean; constant: boolean }
   | { kind: 'plot'; label: string; fn: (x: number, y: number) => Complex }
   | { kind: 'funcdef'; name: string }
-  | { kind: 'curve'; label: string; param: string; fn: (t: number) => Complex }
-  | { kind: 'graph'; label: string; fn: (x: number) => Complex };
+  | { kind: 'curve'; label: string; name: string; param: string; fn: (t: number) => Complex }
+  /** axis 'y': y = f(x); axis 'x': x = f(y) (fn takes y). x = 2 is a vertical line. */
+  | { kind: 'graph'; label: string; axis: 'x' | 'y'; fn: (u: number) => Complex };
 
 const ce = new ComputeEngine();
 
@@ -34,8 +35,10 @@ const CONSTANTS: Record<string, Complex> = {
   e: new Complex(Math.E, 0),
   ExponentialE: new Complex(Math.E, 0),
   Pi: new Complex(Math.PI, 0),
+  EulerGamma: new Complex(0.5772156649015329, 0), // γ, the Euler–Mascheroni constant
+  tau: new Complex(2 * Math.PI, 0), // τ = 2π
 };
-const RESERVED = new Set(['i', 'e', 'z', 'x', 'y', 'Pi', 'ImaginaryUnit', 'ExponentialE']);
+const RESERVED = new Set(['i', 'e', 'z', 'x', 'y', 'Pi', 'ImaginaryUnit', 'ExponentialE', 'EulerGamma', 'tau']);
 // The input variables: z, and its parts x = Re z, y = Im z (so z = x + iy).
 const INPUT_ERRORS: Record<string, string> = {
   z: 'z is the input variable and can’t be redefined',
@@ -68,11 +71,11 @@ const UNARY: Record<string, (a: Complex) => Complex> = {
   conj: (a) => a.conjugate(), Conjugate: (a) => a.conjugate(),
   OverBar: (a) => a.conjugate(), Superstar: (a) => a.conjugate(),
   Negate: (a) => a.neg(),
-  Gamma: gamma, Factorial: factorial, zeta, Zeta: zeta,
+  Gamma: gamma, Factorial: factorial, zeta, Zeta: zeta, erf, Erf: erf, erfc, Erfc: erfc,
 };
 // Symbols that act as functions when written next to an argument, e.g. \operatorname{Re}(z), \exp z.
 const CALLABLE_SYMBOLS = new Set([
-  'Re', 'Im', 'real', 'imag', 'Exp', 'Argument', 'conj', 'Conjugate', 'Real', 'Imaginary', 'Arg', 'Gamma', 'zeta',
+  'Re', 'Im', 'real', 'imag', 'Exp', 'Argument', 'conj', 'Conjugate', 'Real', 'Imaginary', 'Arg', 'Gamma', 'zeta', 'erf', 'erfc', 'Erf', 'Erfc',
   'sech', 'csch', 'arccot', 'arcsec', 'arccsc', 'arsinh', 'arcosh', 'artanh', 'arcsch', 'arsech', 'arcoth',
   'arcsinh', 'arccosh', 'arctanh',
 ]);
@@ -92,6 +95,83 @@ function mk(fn: Fn, parts: Part[]): Part {
   return { fn, z, local };
 }
 
+// Derivatives are computed numerically, so they work for every function (ζ, Γ, user functions):
+//  - first derivative: a 4-point central difference along the real direction, error O(h⁴);
+//  - n-th derivative: Cauchy's integral formula f⁽ⁿ⁾(u) = n!/(2πi) ∮ f(ζ)/(ζ−u)ⁿ⁺¹ dζ on a small
+//    circle, by the trapezoid rule, which converges geometrically for analytic functions.
+// Both divide differences of function values by a small step, so the values' rounding errors
+// (relative size ~1e-13, allowing for the error of the function itself) come out magnified. A
+// result below that noise level is round-off, not signal: it is set to exactly 0, part by part.
+// Otherwise d³/dz³ z² (= 0) would come out as specks of 1e-13 whose random angles paint the
+// surface in random colours, and d/dz z would be 1 + 1e-14 i instead of 1.
+const CAUCHY_N = 24;
+const VALUE_NOISE = 1e-13;
+function denoise(v: Complex, noise: number): Complex {
+  if (!(noise > 0) || !isFinite(noise)) return v;
+  const re = Math.abs(v.re) < noise ? 0 : v.re, im = Math.abs(v.im) < noise ? 0 : v.im;
+  return re === v.re && im === v.im ? v : new Complex(re, im);
+}
+const sizeOf = (vs: Complex[]) => vs.reduce((m, v) => Math.max(m, Math.hypot(v.re, v.im)), 0);
+
+function derivative(g: (u: Complex) => Complex, u: Complex, n: number): Complex {
+  const scale = Math.max(1, u.abs());
+  if (n === 1) {
+    const h = 1e-3 * scale;
+    const [m2, m1, p1, p2] = [-2, -1, 1, 2].map((k) => g(u.add(k * h, 0)));
+    const d = m2.sub(p2).add(p1.sub(m1).mul(8)).div(12 * h);
+    // (1 + 8 + 8 + 1)/12 = 1.5 times the noise of a value, divided by h; with a safety factor 4.
+    return denoise(d, (4 * 1.5 * VALUE_NOISE * sizeOf([m2, m1, p1, p2])) / h);
+  }
+  const r = 0.05 * scale;
+  let sum = new Complex(0, 0), size = 0;
+  for (let k = 0; k < CAUCHY_N; k++) {
+    const th = (2 * Math.PI * k) / CAUCHY_N;
+    // f(u + r e^{iθ}) e^{−inθ}
+    const f = g(u.add(new Complex(r * Math.cos(th), r * Math.sin(th))));
+    size = Math.max(size, Math.hypot(f.re, f.im));
+    sum = sum.add(f.mul(new Complex(Math.cos(-n * th), Math.sin(-n * th))));
+  }
+  let fact = 1;
+  for (let k = 2; k <= n; k++) fact *= k;
+  const k = fact / Math.pow(r, n);
+  return denoise(sum.mul(k / CAUCHY_N), 4 * VALUE_NOISE * size * k);
+}
+
+/** Partial derivatives ∂/∂x, ∂/∂y (x = Re z, y = Im z), order 1 or 2, by central differences. */
+function partial(g: (u: Complex) => Complex, u: Complex, dir: Complex, n: number): Complex {
+  const scale = Math.max(1, u.abs());
+  if (n === 1) {
+    const h = 1e-3 * scale;
+    const [m2, m1, p1, p2] = [-2, -1, 1, 2].map((k) => g(u.add(dir.mul(k * h))));
+    const d = m2.sub(p2).add(p1.sub(m1).mul(8)).div(12 * h);
+    return denoise(d, (4 * 1.5 * VALUE_NOISE * sizeOf([m2, m1, p1, p2])) / h);
+  }
+  if (n === 2) {
+    const h = 1e-4 * scale;
+    const [a, b, c] = [g(u.add(dir.mul(h))), g(u), g(u.sub(dir.mul(h)))];
+    return denoise(a.sub(b.mul(2)).add(c).div(h * h), (4 * 4 * VALUE_NOISE * sizeOf([a, b, c])) / (h * h));
+  }
+  throw new Error('∂/∂x and ∂/∂y go up to the second order');
+}
+
+// Integrals are computed by composite 5-point Gauss–Legendre quadrature: exact for polynomials of
+// degree 9 on each panel, so smooth integrands converge very fast.
+const GL_X = [-0.906179845938664, -0.5384693101056831, 0, 0.5384693101056831, 0.906179845938664];
+const GL_W = [0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891];
+/** Nodes and weights on [a, b] with `panels` equal panels. */
+function gaussNodes(a: number, b: number, panels: number) {
+  const ts: number[] = [], ws: number[] = [];
+  const h = (b - a) / panels;
+  for (let p = 0; p < panels; p++) {
+    const mid = a + (p + 0.5) * h;
+    for (let k = 0; k < 5; k++) { ts.push(mid + (GL_X[k] * h) / 2); ws.push((GL_W[k] * h) / 2); }
+  }
+  return { ts, ws };
+}
+const CONTOUR_PANELS = 120; // 600 nodes along a curve
+const SEGMENT_PANELS = 24; // 120 nodes along a straight segment (cheap enough to plot w = ∫_0^z …)
+const SEGMENT_NODES = gaussNodes(0, 1, SEGMENT_PANELS);
+
 const isArr = (j: Json): j is Json[] => Array.isArray(j);
 const head = (j: Json) => (isArr(j) ? j[0] : undefined);
 
@@ -100,6 +180,8 @@ function normalizeLatex(s: string) {
     .replace(/\\left\\vert|\\left\\lvert|\\lvert/g, '\\left|')
     .replace(/\\right\\vert|\\right\\rvert|\\rvert/g, '\\right|')
     .replace(/\\placeholder\{\}/g, '')
+    // MathLive turns a typed dt, dx, dy into its differential-d command: a plain d to us.
+    .replace(/\\differentialD\s*/g, 'd')
     // Compute Engine reads arcoth as Arccot; spell it as an inverse so it means artanh(1/z).
     .replace(/\\operatorname\{ar(c?)coth\}/g, '\\coth^{-1}')
     .trim();
@@ -160,6 +242,48 @@ function symbolName(j: Json): string | null {
   return null;
 }
 
+const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
+/** C_1 -> C₁ (a name as text). */
+export const prettyName = (name: string) =>
+  /_\d+$/.test(name) ? name.replace(/_(\d+)$/, (_, d: string) => d.replace(/\d/g, (c) => SUBSCRIPT[+c])) : name.replace(/_(.+)$/, '_$1');
+
+/** The default curve names, in order: C, C_1, C_2, … */
+export function* curveNameSequence() {
+  yield 'C';
+  for (let k = 1; ; k++) yield `C_${k}`;
+}
+
+/** Whether s appears free in j: not as the bound variable of an integral, nor as a part of t_1. */
+function mentions(j: Json, s: string): boolean {
+  if (j === s) return true;
+  if (!Array.isArray(j)) return false;
+  const h = j[0];
+  if ((h === 'Subscript' || h === 'At') && symbolName(j)) return false;
+  if ((h === 'Integrate' || h === 'CircularIntegrate') && head(j[2]) === 'Tuple') {
+    const [, hold, lower, upper] = j[2] as Json[];
+    const v = head(hold) === 'Hold' ? (hold as Json[])[1] : hold;
+    if (v === s) return [lower, upper].some((x) => x !== undefined && mentions(x, s));
+  }
+  return j.slice(1).some((x) => mentions(x, s)) || (typeof h !== 'string' && mentions(h, s));
+}
+
+/** Names in use (a = …, f(z) = …, C_1 = …, and the default names of unnamed curves), for
+ *  naming a new curve without renaming the others. */
+export function definedNames(latexes: string[]): Set<string> {
+  const out = new Set<string>();
+  const defs = latexes.map((l) => { try { return parseLine(normalizeLatex(l)); } catch { return null; } });
+  for (const d of defs) if (d && d.kind !== 'expr') out.add(d.name);
+  const tDefined = defs.some((d) => d?.kind === 'assign' && d.name === 't');
+  const names = curveNameSequence();
+  for (const d of defs) {
+    if (!d || !(d.kind === 'expr' ? !tDefined && mentions(d.expr, 't') : d.name === 'z')) continue;
+    let n = names.next().value as string;
+    while (out.has(n)) n = names.next().value as string;
+    out.add(n);
+  }
+  return out;
+}
+
 type Def =
   | { kind: 'expr'; expr: Json }
   | { kind: 'assign'; name: string; lhsLatex: string; expr: Json }
@@ -191,9 +315,11 @@ function parseLine(latex: string): Def {
   return L.kind === 'assign' ? { ...L, lhsLatex: lhs, expr } : { ...L, expr };
 }
 
-export function compileProgram(latexes: string[]): LineResult[] {
-  type Line = { latex: string; empty?: boolean; error?: string; def?: Def };
-  const lines: Line[] = latexes.map((l) => ({ latex: normalizeLatex(l) }));
+/** tRanges[i]: the t interval of line i (its own, or the default), for contour integrals ∫_b. */
+export type TRange = { tMin: number; tMax: number };
+export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[] = []): LineResult[] {
+  type Line = { latex: string; index: number; empty?: boolean; error?: string; def?: Def };
+  const lines: Line[] = latexes.map((l, index) => ({ latex: normalizeLatex(l), index }));
 
   for (const L of lines) {
     if (!L.latex) { L.empty = true; continue; }
@@ -202,12 +328,18 @@ export function compileProgram(latexes: string[]): LineResult[] {
 
   const vars = new Map<string, Line>();
   const funcs = new Map<string, Line>();
+  // Curves with a name: C_1 = … in t (named here), and the unnamed ones (z = …, a bare
+  // expression in t) named C, C_1, C_2, … in order, skipping names in use. ∫_C uses the name.
+  type CurveDef = { line: Line; param: string; expr: Json };
+  const curveDefs = new Map<string, CurveDef>();
+  const lineCurve = new Map<Line, string>();
+  const tDefined = lines.some((L) => L.def?.kind === 'assign' && L.def.name === 't');
   for (const L of lines) {
     const d = L.def;
     if (!d || L.error || d.kind === 'expr') continue;
     if (d.kind === 'assign' && d.name === OUTPUT) continue; // a relation, not a definition
     if (d.name === 'z' && (d.kind === 'assign' || d.params.length === 1)) continue; // a parametric curve
-    if (d.name === 'y' && d.kind === 'assign') continue; // a real graph y = f(x)
+    if ((d.name === 'y' || d.name === 'x') && d.kind === 'assign') continue; // a graph y = f(x) or x = f(y)
     if (d.kind === 'func' && d.name === 'z') { L.error = 'A curve has one parameter: z(t) = …'; continue; }
     if (d.kind === 'func' && d.name === OUTPUT) {
       L.error = 'w is the output variable: write w = …';
@@ -218,18 +350,42 @@ export function compileProgram(latexes: string[]): LineResult[] {
       continue;
     }
     if (RESERVED.has(d.name)) {
-      L.error = INPUT_ERRORS[d.name] ?? `“${d.name}” is a built-in constant`;
+      const shown: Record<string, string> = { Pi: 'π', EulerGamma: 'γ', tau: 'τ', ImaginaryUnit: 'i', ExponentialE: 'e' };
+      L.error = INPUT_ERRORS[d.name] ?? `“${shown[d.name] ?? d.name}” is a built-in constant`;
       continue;
     }
     if (d.kind === 'func' && new Set(d.params).size !== d.params.length) { L.error = 'Parameter names must differ'; continue; }
-    const existing = vars.get(d.name) || funcs.get(d.name);
+    const existing = vars.get(d.name) || funcs.get(d.name) || curveDefs.get(d.name)?.line;
     if (existing) {
-      const msg = `“${d.name}” is defined more than once`;
+      const msg = `“${prettyName(d.name)}” is defined more than once`;
       existing.error = existing.error || msg;
       L.error = msg;
       continue;
     }
+    if (d.kind === 'assign' && !tDefined && mentions(d.expr, 't')) {
+      curveDefs.set(d.name, { line: L, param: 't', expr: d.expr });
+      lineCurve.set(L, d.name);
+      continue;
+    }
     (d.kind === 'assign' ? vars : funcs).set(d.name, L);
+  }
+  {
+    const names = curveNameSequence();
+    const free = () => {
+      for (;;) {
+        const n = names.next().value as string;
+        if (!vars.has(n) && !funcs.has(n) && !curveDefs.has(n)) return n;
+      }
+    };
+    for (const L of lines) {
+      const d = L.def;
+      if (!d || L.error) continue;
+      const zCurve = d.kind !== 'expr' && d.name === 'z' && (d.kind === 'assign' || d.params.length === 1);
+      if (!zCurve && !(d.kind === 'expr' && !tDefined && mentions(d.expr, 't'))) continue;
+      const name = free();
+      curveDefs.set(name, { line: L, param: d.kind === 'func' ? d.params[0] : 't', expr: d.expr });
+      lineCurve.set(L, name);
+    }
   }
 
   const varState = new Map<string, Part | 'visiting'>();
@@ -274,6 +430,7 @@ export function compileProgram(latexes: string[]): LineResult[] {
     if (vars.has(name)) return compileVar(name);
     if (name === OUTPUT) throw new Error('w is the output variable, so it can’t be used inside an expression');
     if (funcs.has(name)) throw new Error(`${name} is a function: write ${name}(…)`);
+    if (curveDefs.has(name)) throw new Error(`${prettyName(name)} is a curve: integrate along it with ∫_${prettyName(name)} … dz`);
     if (name === 't') throw new Error('t is the parameter of a curve: write z = … in terms of t');
     throw new Error(`“${name}” is not defined`);
   }
@@ -322,10 +479,181 @@ export function compileProgram(latexes: string[]): LineResult[] {
     return unary(f, args[0]);
   }
 
+  // d/dv written as \frac{d}{dv} (or \frac{d^n}{dv^n}): ["Divide", "d" | ["Power","d",n],
+  // ["InvisibleOperator", "d", v | ["Power", v, n]]]. Returns the variable and the order.
+  const isD = (j: Json) => j === 'd' || j === 'd_upright';
+  function dOperator(j: Json): { v: string; n: number } | null {
+    if (head(j) !== 'Divide' || !isArr(j)) return null;
+    const [, num, den] = j;
+    let n = 1;
+    if (isD(num)) n = 1;
+    else if (head(num) === 'Power' && isD((num as Json[])[1]) && typeof (num as Json[])[2] === 'number') n = (num as Json[])[2] as number;
+    else return null;
+    if (head(den) !== 'InvisibleOperator' || !isArr(den) || den.length !== 3 || !isD(den[1])) return null;
+    let v = den[2], m = 1;
+    if (head(v) === 'Power' && typeof (v as Json[])[2] === 'number') { m = (v as Json[])[2] as number; v = (v as Json[])[1]; }
+    if (typeof v !== 'string' || m !== n || !Number.isInteger(n) || n < 1 || n > 8) return null;
+    return { v, n };
+  }
+
+  /** The n-th derivative of an expression with respect to v. */
+  function derive(part: Part, v: string, n: number, params: Set<string> | null): Part {
+    const f = part.fn;
+    if (params?.has(v)) {
+      // A parameter: t of a curve, x of a graph y = …, or a function's own parameter.
+      if (!part.local) return K(new Complex(0, 0));
+      const fn: Fn = (env) => derivative((u) => f({ ...env, [v]: u }), env[v], n);
+      return { fn, z: part.z, local: true };
+    }
+    if (v === 'z' || v === 'x' || v === 'y') {
+      if (!part.z) return K(new Complex(0, 0));
+      const fn: Fn = v === 'z'
+        ? (env) => derivative((u) => f({ ...env, z: u }), env.z, n)
+        : (env) => partial((u) => f({ ...env, z: u }), env.z, v === 'x' ? new Complex(1, 0) : new Complex(0, 1), n);
+      return { fn, z: true, local: part.local };
+    }
+    if (v === 't') throw new Error('d/dt: t is only a variable in a curve (z = … in terms of t)');
+    throw new Error(`d/d${v}: ${v} isn’t a variable here`);
+  }
+
+  /** f'(a), f''(a), …: the n-th derivative of the function f (yours or a built-in) at a. */
+  function primeCall(name: string, n: number, args: Part[]): Part {
+    if (args.length !== 1) throw new Error(`${name}′ takes one argument`);
+    const a = args[0], af = a.fn;
+    if (funcs.has(name)) {
+      const F = compileFunc(name);
+      if (F.params.length !== 1) throw new Error(`${name}′: only functions of one variable can be differentiated`);
+      const p = F.params[0], body = F.body;
+      const fn: Fn = (env) => derivative((u) => body({ z: env.z, [p]: u }), af(env), n);
+      return mk(fn, [{ fn, z: F.z, local: false }, a]);
+    }
+    const g = UNARY[name];
+    if (!g) throw new Error(`“${name}” is not a function`);
+    return mk((env) => derivative(g, af(env), n), [a]);
+  }
+
+  // Contour integrals ∫_b f(z) dz (also ∮) along a curve b(t) = … defined in the list, over that
+  // line's t interval: ∫ f(b(t)) b'(t) dt. The curve's points and the weights w_k = (Gauss weight)·b'(t_k)
+  // are computed once, so the integral is just Σ w_k f(z_k).
+  const contours = new Map<string, { zs: Complex[]; ws: Complex[] } | 'visiting'>();
+  function contour(name: string) {
+    const cached = contours.get(name);
+    const shown = prettyName(name);
+    if (cached === 'visiting') throw new Error(`∫_${shown} is used inside the curve ${shown} itself`);
+    if (cached) return cached;
+    contours.set(name, 'visiting');
+    try {
+      const out = contourOf(name, shown);
+      contours.set(name, out);
+      return out;
+    } catch (e) { contours.delete(name); throw e; }
+  }
+  function contourOf(name: string, shown: string) {
+    let path: (u: Complex) => Complex, index: number;
+    const cd = curveDefs.get(name);
+    if (cd) {
+      const r = node(cd.expr, new Set([cd.param]));
+      if (r.z) throw new Error(`∫_${shown}: the curve ${shown} depends on z; a curve depends only on ${cd.param}`);
+      const p = cd.param, f = r.fn;
+      path = (u) => f({ z: ZERO, [p]: u });
+      index = cd.line.index;
+    } else if (funcs.has(name)) {
+      const F = compileFunc(name);
+      if (F.params.length !== 1 || F.z) throw new Error(`∫_${shown}: ${shown} should be a curve ${shown}(t) = … in one parameter`);
+      const p = F.params[0], body = F.body;
+      path = (u) => body({ z: ZERO, [p]: u });
+      index = funcs.get(name)!.index;
+    } else {
+      if (vars.has(name)) throw new Error(`∫_${shown}: ${shown} is a number; integrate along a curve, like ${shown} = e^(it)`);
+      throw new Error(`∫_${shown}: no curve is called ${shown}. Curves without a name are C, C₁, C₂, … in order; or name one: ${shown} = e^(it)`);
+    }
+    const range = tRanges[index] ?? { tMin: 0, tMax: 2 * Math.PI };
+    const { ts, ws } = gaussNodes(range.tMin, range.tMax, CONTOUR_PANELS);
+    // b'(t) by a 4-point central difference with a step finer than derivative()'s: the curve is
+    // evaluated directly (no noise from an outer function), so truncation is what matters.
+    const speed = (t: number) => {
+      const h = 2e-4 * Math.max(1, Math.abs(t));
+      const at = (k: number) => path(new Complex(t + k * h, 0));
+      return at(-2).sub(at(2)).add(at(1).sub(at(-1)).mul(8)).div(12 * h);
+    };
+    return {
+      zs: ts.map((t) => path(new Complex(t, 0))),
+      ws: ts.map((t, k) => speed(t).mul(ws[k])),
+    };
+  }
+
+  /** ∫ integrand d(v) along a curve (lower only: its name) or a straight segment lower → upper. */
+  function integral(integrand: Json, v: string, lower: Json, upper: Json | undefined, params: Set<string> | null): Part {
+    // The integration variable is bound inside: compile with v as a parameter. Whether the result
+    // still depends on the outer parameters (t of a curve, …) shows by compiling with v alone.
+    let outerLocal = false;
+    try { node(integrand, new Set([v])); } catch { outerLocal = !!params; }
+    const inner = node(integrand, new Set([...(params ?? []), v]));
+    const f = inner.fn;
+    // x and y read the z of the environment: with v = z they are the parts of the bound z.
+    const outerZ = v === 'z' ? false : inner.z;
+    // One environment per evaluation of the integral, with the bound variable set node by node.
+    const scope = (env: Env) => ({ ...env });
+    const at = (e: Env, u: Complex) => { e[v] = u; if (v === 'z') e.z = u; return f(e); };
+
+    if (upper === undefined) {
+      const cname = symbolName(lower);
+      if (!cname) throw new Error('∫ below needs the name of a curve (∫_C with C = …), or both limits (∫_a^b)');
+      const C = contour(cname);
+      const fn: Fn = (env) => {
+        const e = scope(env);
+        let re = 0, im = 0;
+        for (let k = 0; k < C.zs.length; k++) {
+          const g = at(e, C.zs[k]), w = C.ws[k];
+          re += g.re * w.re - g.im * w.im;
+          im += g.re * w.im + g.im * w.re;
+        }
+        return new Complex(re, im);
+      };
+      return outerZ || outerLocal ? { fn, z: outerZ, local: outerLocal } : K(fn({ z: ZERO }));
+    }
+    // Straight segment from a to b: z = a + (b − a)s, dz = (b − a) ds.
+    const a = node(lower, params), b = node(upper, params), af = a.fn, bf = b.fn;
+    const { ts, ws } = SEGMENT_NODES;
+    const fn: Fn = (env) => {
+      const za = af(env), d = bf(env).sub(za), e = scope(env);
+      let re = 0, im = 0;
+      for (let k = 0; k < ts.length; k++) {
+        const g = at(e, new Complex(za.re + d.re * ts[k], za.im + d.im * ts[k]));
+        re += g.re * ws[k];
+        im += g.im * ws[k];
+      }
+      return new Complex(re, im).mul(d);
+    };
+    const z = outerZ || a.z || b.z, local = outerLocal || a.local || b.local;
+    return z || local ? { fn, z, local } : K(fn({ z: ZERO }));
+  }
+
   function product(items: Json[], params: Set<string> | null): Part {
     // Juxtaposition: a z, 2 i z, f(z), \exp z, (z-1)(z+1)
+    // Thin spaces (\, before dz) are only typography.
+    items = items.filter((x) => head(x) !== 'HorizontalSpacing');
+    if (items.length === 1) return node(items[0], params);
     const parts: Part[] = [];
     for (let k = 0; k < items.length; k++) {
+      // d/dz applies to everything after it: \frac{d}{dz}\left(z^2\right), \frac{d}{dz} f(z)
+      const D = dOperator(items[k]);
+      if (D) {
+        const rest = items.slice(k + 1);
+        if (!rest.length) throw new Error(`Write d/d${D.v} followed by what to differentiate`);
+        const operand = rest.length === 1 ? node(rest[0], params) : product(rest, params);
+        parts.push(derive(operand, D.v, D.n, params));
+        break;
+      }
+      // f'(a): ["Prime", "f", n?] (["Derivative", "Gamma", n?] for some built-ins) followed by its argument
+      if ((head(items[k]) === 'Prime' || head(items[k]) === 'Derivative') && k + 1 < items.length) {
+        const [, fname, order] = items[k] as Json[];
+        const name = typeof fname === 'string' ? fname : null;
+        if (!name) throw new Error('Only a function name can carry a prime: f′(z)');
+        parts.push(primeCall(name, typeof order === 'number' ? order : 1, argsOf(items[k + 1], params)));
+        k++;
+        continue;
+      }
       const fname = isCallable(items[k]);
       if (fname && k + 1 < items.length) {
         parts.push(call(fname, argsOf(items[k + 1], params)));
@@ -369,6 +697,17 @@ export function compileProgram(latexes: string[]): LineResult[] {
       case 'InvisibleOperator':
         return product(a, params);
       case 'Divide': {
+        if (dOperator(j)) throw new Error('Write d/dz followed by what to differentiate');
+        // df/dz (or d(…)/dz): ["Divide", ["InvisibleOperator", "d" | ["Power","d",n], f], ["InvisibleOperator", "d", v]]
+        const [num, den] = a;
+        if (head(num) === 'InvisibleOperator' && isArr(num) && num.length === 3) {
+          const D = dOperator(['Divide', num[1], den]);
+          if (D) {
+            const what = num[2];
+            if (typeof what === 'string' && (funcs.has(what) || UNARY[what])) return primeCall(what, D.n, [node(D.v, params)]);
+            return derive(node(what, params), D.v, D.n, params);
+          }
+        }
         const [x, y] = a.map(sub);
         return mk((env) => x.fn(env).div(y.fn(env)), [x, y]);
       }
@@ -397,14 +736,33 @@ export function compileProgram(latexes: string[]): LineResult[] {
       case 'Sequence':
         if (a.length === 1) return sub(a[0]);
         throw new Error('Unexpected comma');
+      case 'Integrate':
+      case 'CircularIntegrate': {
+        // ["Integrate", f, ["Tuple", ["Hold", v], lower, upper?]]
+        const [integrand, spec] = a;
+        if (head(spec) !== 'Tuple' || !isArr(spec)) throw new Error('Write the integral with its limits and dz: ∫_b f(z) dz');
+        const [, hold, lower, upper] = spec;
+        const v = head(hold) === 'Hold' ? (hold as Json[])[1] : hold;
+        if (typeof v !== 'string') throw new Error('End the integral with dz (or dt, …)');
+        if (lower === undefined) throw new Error('∫ needs a curve below (∫_b … dz, with b(t) = …) or limits ∫_a^b');
+        return integral(integrand, v, lower, upper, params);
+      }
       case 'Equal':
         throw new Error('Only one “=” is allowed');
+      case 'Prime':
+        throw new Error(`Write ${typeof a[0] === 'string' ? a[0] : 'f'}′ with its argument: ${typeof a[0] === 'string' ? a[0] : 'f'}′(z)`);
       case 'Log': {
         if (a.length < 2) break;
         const [x, b] = a.map(sub);
         return mk((env) => x.fn(env).log().div(b.fn(env).log()), [x, b]);
       }
       case 'Apply': {
+        // \sin'(z): ["Apply", ["Derivative", "Sin", n?], z]
+        if (head(a[0]) === 'Derivative') {
+          const [, fname, order] = a[0] as Json[];
+          if (typeof fname !== 'string') throw new Error('Only a function name can carry a prime: f′(z)');
+          return primeCall(fname, typeof order === 'number' ? order : 1, a.slice(1).map(sub));
+        }
         const f = a[0], name = head(f) === 'InverseFunction' ? (f as Json[])[1] : null;
         const inv = typeof name === 'string' ? INVERSE[name] : undefined;
         if (!inv) throw new Error('This inverse function isn’t supported');
@@ -421,19 +779,25 @@ export function compileProgram(latexes: string[]): LineResult[] {
 
   // Parametric curve z(t): may use constants and functions, but not the input z, x or y.
   const ZERO = new Complex(0, 0);
-  function curve(expr: Json, param: string): LineResult {
+  function curve(expr: Json, param: string, name: string): LineResult {
     const r = node(expr, new Set([param]));
     if (r.z) throw new Error(`A curve depends only on ${param}, not on z, x or y`);
-    const f = r.fn;
-    return { kind: 'curve', label: `z(${param})`, param, fn: (t) => f({ z: ZERO, [param]: new Complex(t, 0) }) };
+    const f = r.fn, shown = prettyName(name);
+    return { kind: 'curve', label: `${shown}(${param})`, name: shown, param, fn: (t) => f({ z: ZERO, [param]: new Complex(t, 0) }) };
   }
 
-  // Real graph y = f(x): x is a real number, so z and y can't appear.
-  function graph(expr: Json): LineResult {
+  // Real graph y = f(x): x is a real number, so z and y can't appear. Or x = f(y), the other way.
+  function graph(expr: Json, axis: 'x' | 'y' = 'y'): LineResult {
+    if (axis === 'x') {
+      const r = node(expr, new Set(['y']));
+      if (r.z) throw new Error('A graph x = … depends only on y, not on z or x');
+      const f = r.fn;
+      return { kind: 'graph', label: 'x', axis, fn: (y) => f({ z: ZERO, y: new Complex(y, 0) }) };
+    }
     const r = node(expr, new Set(['x']));
     if (r.z) throw new Error('A graph y = … depends only on x, not on z or y');
     const f = r.fn;
-    return { kind: 'graph', label: 'y', fn: (x) => f({ z: ZERO, x: new Complex(x, 0) }) };
+    return { kind: 'graph', label: 'y', axis, fn: (x) => f({ z: ZERO, x: new Complex(x, 0) }) };
   }
 
   const wrap = (fn: Fn) => (x: number, y: number) => fn({ z: new Complex(x, y) });
@@ -441,7 +805,7 @@ export function compileProgram(latexes: string[]): LineResult[] {
   // Numbers and i, π, e only (no names): such a value can be dragged on the plane.
   const isConstant = (e: Json): boolean =>
     typeof e === 'number' ? true
-      : typeof e === 'string' ? ['i', 'e', 'Pi', 'ImaginaryUnit', 'ExponentialE'].includes(e)
+      : typeof e === 'string' ? ['i', 'e', 'Pi', 'ImaginaryUnit', 'ExponentialE', 'EulerGamma', 'tau'].includes(e)
       : Array.isArray(e) ? e.slice(1).every(isConstant)
       : typeof e === 'object' && e !== null && 'num' in e;
 
@@ -450,8 +814,12 @@ export function compileProgram(latexes: string[]): LineResult[] {
     if (L.error) return { kind: 'error', error: L.error };
     const d = L.def!;
     try {
-      if (d.kind === 'assign' && d.name === 'y') return graph(d.expr);
-      if (d.kind !== 'expr' && d.name === 'z') return curve(d.expr, d.kind === 'func' ? d.params[0] : 't');
+      if (d.kind === 'assign' && (d.name === 'y' || d.name === 'x')) return graph(d.expr, d.name);
+      const cname = lineCurve.get(L);
+      if (cname) {
+        if (d.kind === 'expr' && node(d.expr, new Set(['t'])).z) throw new Error('Use either z (a surface) or t (a curve), not both');
+        return curve(d.expr, curveDefs.get(cname)!.param, cname);
+      }
       if (d.kind === 'assign' && d.name === OUTPUT) {
         const r = node(d.expr, null);
         return { kind: 'plot', label: 'w', fn: wrap(r.fn) };
@@ -465,18 +833,17 @@ export function compileProgram(latexes: string[]): LineResult[] {
         const F = compileFunc(d.name);
         if (d.params.length !== 1) return { kind: 'funcdef', name: d.name };
         const p = d.params[0];
+        // b(t) = … is a curve, like z = … in t (and still a function the other lines can call).
+        if (p === 't' && !F.z) {
+          return { kind: 'curve', label: `${prettyName(d.name)}(t)`, name: prettyName(d.name), param: 't', fn: (t) => F.body({ z: ZERO, t: new Complex(t, 0) }) };
+        }
         return {
           kind: 'plot',
           label: `${d.name}(${p})`,
           fn: (x, y) => { const z = new Complex(x, y); return F.body({ z, [p]: z }); },
         };
       }
-      // A bare expression in t (unless t is a defined constant) is a curve.
-      const r = node(d.expr, vars.has('t') ? null : new Set(['t']));
-      if (r.local) {
-        if (r.z) throw new Error('Use either z (a surface) or t (a curve), not both');
-        return curve(d.expr, 't');
-      }
+      const r = node(d.expr, null);
       if (r.z) return { kind: 'plot', label: 'w', fn: wrap(r.fn) };
       return { kind: 'value', value: r.value!, slider: false, constant: isConstant(d.expr) };
     } catch (e) {

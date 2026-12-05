@@ -24,6 +24,11 @@ const EXTRA_SHORTCUTS = {
   arg: '\\arg',
   Gamma: '\\Gamma',
   zeta: '\\zeta',
+  erf: '\\operatorname{erf}',
+  erfc: '\\operatorname{erfc}',
+  // Integrals with only the lower slot: a contour goes there (∫_b f(z) dz); type ^ for ∫_a^b.
+  int: '\\int_{#?}',
+  oint: '\\oint_{#?}',
 };
 
 // What each physical key types on a US keyboard, [plain, shift]: MathLive reads keys by
@@ -101,7 +106,11 @@ export function MathInput(props: Props) {
     });
     host.current!.appendChild(mf);
     mf.menuItems = [];
-    mf.inlineShortcuts = { ...mf.inlineShortcuts, ...EXTRA_SHORTCUTS };
+    // MathLive turns "in" into ∈ (set membership), which also flashes up on the way to typing
+    // "int"; nothing here uses sets, so drop it.
+    const shortcuts: Record<string, unknown> = { ...mf.inlineShortcuts, ...EXTRA_SHORTCUTS };
+    delete shortcuts.in;
+    mf.inlineShortcuts = shortcuts as typeof mf.inlineShortcuts;
     mfRef.current = mf;
     const id = cb.current.id;
     fields.set(id, mf);

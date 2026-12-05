@@ -12,7 +12,7 @@ import { fmtNum } from '../math/format';
 import { piFraction } from '../math/tvalue';
 
 // tMin/tMax: the interval this curve is drawn over (its own, or the default).
-export type CurveItem = { key: string; label: string; color: string; fn: (t: number) => Complex; tMin: number; tMax: number; line?: number };
+export type CurveItem = { key: string; label: string; color: string; fn: (t: number) => Complex; tMin: number; tMax: number; line?: number; name?: string };
 export type CurveProbe = { label: string; t: number; w: Complex; world: [number, number, number] };
 
 // The curve box is a cube of half-size S, centred at the origin. Re z and Im z share one

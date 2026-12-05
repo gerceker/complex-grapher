@@ -2,11 +2,14 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ModeKey } from './modes';
 import type { ThemeKey } from './theme';
+import { curveNameSequence, definedNames } from './math/compile';
 
 // tMin/tMax: a curve's own parameter interval; null or absent = the default (settings.tMin/tMax).
 export type Row = {
   id: string; latex: string; hidden: boolean; min: number; max: number;
   tMin?: number | null; tMax?: number | null;
+  /** A colour chosen for the line (curves, graphs, numbers); none: the palette's, by list order. */
+  color?: string | null;
 };
 
 export type Settings = {
@@ -28,6 +31,8 @@ export type Settings = {
   curveShadowX: boolean; // … its x(t) = Re z shadow on a wall (Re against t)
   curveShadowY: boolean; // … its y(t) = Im z shadow on a wall (Im against t)
   numberStyle: 'point' | 'vector'; // plane mode: how complex numbers from the list are drawn
+  /** The 2D modes (by mode key) where the curves of the list are switched off; shown elsewhere. */
+  curvesOff: Record<string, boolean>;
   wCenterX: number; // z → w mode: centre and half-width of the w plane (the z plane uses centerX/Y, range)
   wCenterY: number;
   wRange: number;
@@ -44,10 +49,15 @@ type State = {
   theme: ThemeKey;
   focusId: string | null;
   viewNonce: number; // bump to reset the camera
+  drawing: boolean; // Plane and z → w modes: dragging on the z plane draws a curve (not saved)
+  setDrawing: (on: boolean) => void;
+  /** Adds a curve line (before the blank line at the end) with its own t interval. */
+  addCurve: (latex: string, tMin: number, tMax: number) => void;
   setLatex: (id: string, latex: string) => void;
   insertAfter: (id: string | null, latex?: string) => string;
   remove: (id: string) => void;
   toggleHidden: (id: string) => void;
+  setColor: (id: string, color: string | null) => void;
   setBounds: (id: string, min: number, max: number) => void;
   setTRange: (id: string, tMin: number | null, tMax: number | null) => void;
   setSettings: (s: Partial<Settings>) => void;
@@ -71,7 +81,7 @@ export const DEFAULT_SETTINGS: Settings = {
   range: 3, maxHeight: 6, resolution: 140, contours: false, grid: true, zoomHeight: true,
   arrowDensity: 24, arrowScale: false, polya: false, centerX: 0, centerY: 0,
   tMin: 0, tMax: 2 * Math.PI, paramOrder: 'txy', curveShadow: true, curveShadowX: true, curveShadowY: true,
-  numberStyle: 'point', wCenterX: 0, wCenterY: 0, wRange: 3,
+  numberStyle: 'point', curvesOff: {}, wCenterX: 0, wCenterY: 0, wRange: 3,
 };
 
 export const useStore = create<State>()(
@@ -83,6 +93,19 @@ export const useStore = create<State>()(
       theme: 'light',
       focusId: null,
       viewNonce: 0,
+      drawing: false,
+      setDrawing: (drawing) => set({ drawing }),
+      addCurve: (latex, tMin, tMax) =>
+        set((s) => {
+          const rows = s.rows.filter((r, i) => i < s.rows.length - 1 || r.latex.trim());
+          // A drawn curve gets the first free default name: C, C_1, C_2, …
+          const taken = definedNames(rows.map((r) => r.latex));
+          const names = curveNameSequence();
+          let name = names.next().value as string;
+          while (taken.has(name)) name = names.next().value as string;
+          latex = latex.replace(/^z=/, `${name.replace(/_(\d+)$/, '_{$1}')}=`);
+          return { rows: withTrailing([...rows, { ...row(latex), tMin, tMax }]) };
+        }),
 
       setLatex: (id, latex) =>
         set((s) => ({ rows: withTrailing(s.rows.map((r) => (r.id === id ? { ...r, latex } : r))) })),
@@ -104,6 +127,7 @@ export const useStore = create<State>()(
           return { rows, focusId: prev ? prev.id : null };
         }),
       toggleHidden: (id) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, hidden: !r.hidden } : r)) })),
+      setColor: (id, color) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, color } : r)) })),
       setBounds: (id, min, max) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, min, max } : r)) })),
       setTRange: (id, tMin, tMax) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, tMin, tMax } : r)) })),
       setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),

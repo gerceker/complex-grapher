@@ -357,3 +357,87 @@ math-field::part(content) { padding: 0; }
 }
 .zw-title button:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
 .zw-title button:disabled { opacity: 0.4; cursor: default; }
+
+/* Plane and z → w: draw a curve with the mouse */
+.draw-btn {
+  display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--muted); cursor: pointer;
+  font-family: var(--mono); font-size: 11.5px;
+}
+.draw-btn:hover { color: var(--text); }
+.draw-btn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* recovery: a screen after a crash on load, a banner after a long freeze or an error */
+.recover-screen {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+  background: var(--bg); color: var(--text); font-family: var(--ui);
+}
+.recover-card {
+  width: min(560px, 100%); padding: 26px 28px; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
+}
+.recover-card h1 { margin: 0 0 10px; font-size: 19px; }
+.recover-card p { margin: 0 0 14px; line-height: 1.55; color: var(--muted); font-size: 14px; }
+.recover-card details { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+.recover-card ol { margin: 8px 0 0; padding-left: 22px; max-height: 180px; overflow: auto; }
+.recover-card code, .recover-card pre { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.recover-card pre { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; }
+.recover-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.recover-actions button {
+  height: 32px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--text); font-family: var(--ui); font-size: 13px; cursor: pointer;
+}
+.recover-actions button:hover { border-color: var(--accent); }
+.recover-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.recover-banner {
+  position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40; width: min(760px, calc(100% - 32px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 40px 12px 16px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--accent); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15);
+  font-family: var(--ui); font-size: 13px; color: var(--text);
+}
+.recover-banner > span { flex: 1 1 260px; line-height: 1.5; }
+.recover-banner .close {
+  position: absolute; top: 8px; right: 10px; border: none; background: none; font-size: 18px; color: var(--muted); cursor: pointer;
+}
+
+/* The colour menu of a line's swatch */
+.swatch.open { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--accent-ink); }
+.color-menu {
+  position: fixed; z-index: 60; width: 196px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(15, 20, 30, 0.18);
+}
+.color-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.color-chip {
+  width: 24px; height: 24px; border-radius: 50%; border: none; padding: 0; cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform 0.1s;
+}
+.color-chip:hover { transform: scale(1.12); }
+.color-chip.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent-ink); }
+.color-row { display: flex; gap: 6px; }
+.color-pick, .color-auto, .color-hide {
+  font: inherit; font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; height: 30px; cursor: pointer;
+}
+.color-pick { flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 6px; }
+.color-pick input { width: 20px; height: 20px; padding: 0; border: none; background: none; cursor: pointer; }
+.color-pick input::-webkit-color-swatch-wrapper { padding: 0; }
+.color-pick input::-webkit-color-swatch { border: none; border-radius: 50%; }
+.color-pick input::-moz-color-swatch { border: none; border-radius: 50%; }
+.color-auto { padding: 0 10px; }
+.color-auto:disabled { opacity: 0.45; cursor: default; }
+.color-pick:hover, .color-auto:not(:disabled):hover, .color-hide:hover { border-color: var(--accent); }
+
+/* Domain and Vector modes: the view badge with the Draw button beside it */
+.badge-row { position: absolute; top: 14px; left: 14px; z-index: 2; display: flex; align-items: center; gap: 8px; }
+.badge-row .domain-badge { position: static; }
+.badge-row .draw-btn { height: 30px; background: var(--overlay); backdrop-filter: blur(6px); }
+.badge-row .draw-btn.on { background: var(--accent); }
+
+/* 3D surface modes: while sliding the surface with a right drag */
+.stage.sliding, .stage.sliding canvas { cursor: grabbing !important; }
+
+/* The Curves switch: soft accent when on (Draw's solid accent means "drawing now") */
+.draw-btn.curves-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
+.badge-row .draw-btn.curves-btn.on { background: var(--accent-soft); }

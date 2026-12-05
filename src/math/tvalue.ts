@@ -18,11 +18,12 @@ export function piFraction(v: number): string | null {
 
 export const fmtT = (t: number) => piFraction(t) ?? fmtNum(t);
 
-// "2π", "-pi/2", "3.5", "π/4", "1e3"  ->  number (null if unreadable).
+// "2π", "-pi/2", "3.5", "π/4", "1e3", "tau", "τ/4"  ->  number (null if unreadable). τ = 2π.
 export function parseT(text: string): number | null {
-  const s = text.trim().replace(/−/g, '-').replace(/pi/gi, 'π').replace(/\s+/g, '');
-  const m = /^([+-]?)(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)?\*?(π)?(?:\/(\d+\.?\d*))?$/i.exec(s);
+  const s = text.trim().replace(/−/g, '-').replace(/pi/gi, 'π').replace(/tau/gi, 'τ').replace(/\s+/g, '');
+  const m = /^([+-]?)(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)?\*?([πτ])?(?:\/(\d+\.?\d*))?$/i.exec(s);
   if (!m || (!m[2] && !m[3])) return null;
-  const v = ((m[1] === '-' ? -1 : 1) * (m[2] ? Number(m[2]) : 1) * (m[3] ? Math.PI : 1)) / (m[4] ? Number(m[4]) : 1);
+  const unit = m[3] === 'π' ? Math.PI : m[3] === 'τ' ? 2 * Math.PI : 1;
+  const v = ((m[1] === '-' ? -1 : 1) * (m[2] ? Number(m[2]) : 1) * unit) / (m[4] ? Number(m[4]) : 1);
   return isFinite(v) ? v : null;
 }

@@ -1,9 +1,10 @@
 import type Complex from 'complex.js';
 import type { Settings } from '../store';
-import { View2DCanvas } from './View2D';
+import { View2DCanvas, type View2D } from './View2D';
 
-/** A real graph y = f(x); f may go through complex numbers but is drawn only where it is real. */
-export type GraphItem = { key: string; label: string; color: string; fn: (x: number) => Complex };
+/** A real graph y = f(x) (axis 'y') or x = f(y) (axis 'x'); f may go through complex numbers
+ *  but is drawn only where it is real. In the complex-plane modes x = Re z and y = Im z. */
+export type GraphItem = { key: string; label: string; color: string; axis: 'x' | 'y'; fn: (u: number) => Complex };
 export type RealProbe = { label: string; x: number; y: number };
 
 const HIT_PX = 12;
@@ -15,6 +16,43 @@ export function realValue(fn: (x: number) => Complex, x: number): number | null 
   if (!isFinite(w.re) || !isFinite(w.im)) return null;
   // Complex arithmetic leaves round-off in the imaginary part (x^2 at x < 0): ignore that.
   return Math.abs(w.im) <= 1e-9 * Math.max(1, Math.abs(w.re)) ? w.re : null;
+}
+
+/** Draws the graphs: one sample per pixel column (y = f(x)) or row (x = f(y)) of the view. The
+ *  line breaks where the value is not real, and where it jumps by more than the screen (a pole).
+ *  halo: a light outline under each line, to keep it visible on a coloured background. */
+export function drawGraphs(g: CanvasRenderingContext2D, v: View2D, graphs: GraphItem[], halo = false) {
+  g.save();
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  const clamp = (P: number) => Math.max(-1e5, Math.min(1e5, P));
+  for (const gr of graphs) {
+    const vertical = gr.axis === 'x';
+    const n = Math.ceil(vertical ? v.h : v.w) + 1;
+    const span = vertical ? v.h : v.w;
+    g.beginPath();
+    let pen = false, last = 0;
+    for (let i = 0; i <= n; i++) {
+      const S = (i / n) * span; // screen position along the free axis
+      const u = vertical ? v.y1 - (S / v.h) * (v.y1 - v.y0) : v.x0 + (S / v.w) * (v.x1 - v.x0);
+      const val = realValue(gr.fn, u);
+      if (val === null) { pen = false; continue; }
+      const P = clamp(vertical ? v.px(val) : v.py(val));
+      const [X, Y] = vertical ? [P, S] : [S, P];
+      if (pen && Math.abs(P - last) < span) g.lineTo(X, Y);
+      else g.moveTo(X, Y);
+      pen = true; last = P;
+    }
+    if (halo) {
+      g.strokeStyle = 'rgba(255,255,255,0.85)';
+      g.lineWidth = 5;
+      g.stroke();
+    }
+    g.strokeStyle = gr.color;
+    g.lineWidth = 2.6;
+    g.stroke();
+  }
+  g.restore();
 }
 
 export function RealPlot2D({ graphs, settings, probe, onProbe }: {
@@ -29,39 +67,17 @@ export function RealPlot2D({ graphs, settings, probe, onProbe }: {
       settings={settings}
       marker={probe}
       deps={[graphs]}
-      drawOver={(g, v) => {
-        g.lineWidth = 2.6;
-        g.lineJoin = 'round';
-        g.lineCap = 'round';
-        // One sample per pixel column of the visible x range. The line breaks where y is not
-        // real, and where it jumps by more than the screen height (a pole, e.g. ζ at x = 1).
-        const n = Math.ceil(v.w) + 1;
-        const clampY = (Y: number) => Math.max(-1e5, Math.min(1e5, Y));
-        for (const gr of graphs) {
-          g.strokeStyle = gr.color;
-          g.beginPath();
-          let pen = false, lastY = 0;
-          for (let i = 0; i <= n; i++) {
-            const X = (i / n) * v.w;
-            const y = realValue(gr.fn, v.x0 + (X / v.w) * (v.x1 - v.x0));
-            if (y === null) { pen = false; continue; }
-            const Y = clampY(v.py(y));
-            if (pen && Math.abs(Y - lastY) < v.h) g.lineTo(X, Y);
-            else g.moveTo(X, Y);
-            pen = true; lastY = Y;
-          }
-          g.stroke();
-        }
-      }}
+      drawOver={(g, v) => drawGraphs(g, v, graphs)}
       onHover={(at) => {
         if (!at) return onProbe(null);
-        // The graph passing closest above or below the pointer, at the pointer's x.
+        // The graph passing closest to the pointer: above or below it (y = f(x)), or beside it (x = f(y)).
         let best: RealProbe | null = null, bestD = HIT_PX;
         for (const gr of graphs) {
-          const y = realValue(gr.fn, at.x);
-          if (y === null) continue;
-          const d = Math.abs(at.v.py(y) - at.sy);
-          if (d < bestD) { bestD = d; best = { label: gr.label, x: at.x, y }; }
+          const vertical = gr.axis === 'x';
+          const val = realValue(gr.fn, vertical ? at.y : at.x);
+          if (val === null) continue;
+          const d = vertical ? Math.abs(at.v.px(val) - at.sx) : Math.abs(at.v.py(val) - at.sy);
+          if (d < bestD) { bestD = d; best = vertical ? { label: gr.label, x: val, y: at.y } : { label: gr.label, x: at.x, y: val }; }
         }
         onProbe(best);
       }}

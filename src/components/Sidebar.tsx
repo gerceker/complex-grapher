@@ -7,6 +7,7 @@ import { fmtT, parseT } from '../math/tvalue';
 import { MathInput } from './MathInput';
 import { SettingsPanel } from './SettingsPanel';
 import { FunctionsPanel } from './FunctionsPanel';
+import { ColorMenu } from './ColorMenu';
 
 export function Sidebar({ results, curveColor }: { results: LineResult[]; curveColor: Record<string, string> }) {
   const rows = useStore((s) => s.rows);
@@ -71,12 +72,14 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
           <dt>Variable</dt><dd><code>z</code>, or its parts <code>x</code> = Re z, <code>y</code> = Im z — mix freely: <code>x^2 + iy + z^2</code> · constants <code>i</code> <code>e</code> <code>π</code> (type <code>pi</code>)</dd>
           <dt>Constant</dt><dd><code>a = 2i + 3</code> · a real number gets a slider</dd>
           <dt>Plot</dt><dd><code>w = az^2</code> or just <code>az^2</code> · <code>w</code> is the output, so use it on as many lines as you like</dd>
-          <dt>Curve</dt><dd><code>z = cos(t) + i sin(t)</code> (or <code>z(s) = …</code>, or just an expression in <code>t</code>) · drawn in <strong>Parametric</strong> mode</dd>
+          <dt>Curve</dt><dd><code>z = cos(t) + i sin(t)</code> (or just an expression in <code>t</code>): named C, C₁, C₂, … · or name it: <code>{'C_1 = e^{it}'}</code></dd>
           <dt>Plane</dt><dd>curves, and every number (<code>2+i</code>, <code>a = 2i+2</code>) as a point or a vector</dd>
           <dt>Real</dt><dd><code>y = real(zeta(x))</code>, <code>y = imag(zeta(x+i))</code> · x is real · drawn in <strong>Real</strong> mode</dd>
           <dt>Function</dt><dd><code>f(z) = z^2+1</code> then <code>f(z−1)</code></dd>
           <dt>Built-ins</dt><dd>sin cos tan sinh cosh exp ln log sqrt arg conj Re Im |z| · all of them under <strong>ƒ Functions</strong></dd>
-          <dt>Special</dt><dd><code>z!</code> · <code>Gamma(z)</code> → Γ · <code>zeta(z)</code> → ζ (type the names)</dd>
+          <dt>Special</dt><dd><code>z!</code> · <code>Gamma(z)</code> → Γ · <code>zeta(z)</code> → ζ · <code>erf(z)</code>, <code>erfc(z)</code> (type the names)</dd>
+          <dt>Derivative</dt><dd><code>d/dz</code> then <code>(…)</code> · <code>f'(z)</code>, <code>f''(z)</code> · also <code>d/dt</code> (curves), <code>d/dx</code></dd>
+          <dt>Integral</dt><dd><code>int</code> → ∫: <code>∫_C f(z) dz</code> along curve C (its t range) · <code>∮_C</code> · <code>∫_a^b … dz</code> along a segment</dd>
           <dt>Keys</dt><dd><kbd>/</kbd> fraction · <kbd>^</kbd> power · <kbd>Enter</kbd> new line · <kbd>↑</kbd><kbd>↓</kbd> move</dd>
         </dl>
       </details>
@@ -90,7 +93,9 @@ function ExpressionCard({ row, index, result, color, notShown }: {
   const rows = useStore((s) => s.rows);
   const focused = useStore((s) => s.focusId === row.id);
   const mode = useStore((s) => s.mode);
-  const { setLatex, insertAfter, remove, setFocus, toggleHidden } = useStore.getState();
+  const { setLatex, insertAfter, remove, setFocus, toggleHidden, setColor } = useStore.getState();
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const closeMenu = useCallback(() => setMenuAt(null), []);
 
   const neighbour = (d: number) => rows[index + d];
   const kind = result.kind;
@@ -115,10 +120,23 @@ function ExpressionCard({ row, index, result, color, notShown }: {
         )}
         {(kind === 'curve' || kind === 'graph' || (kind === 'value' && (mode === 'plane' || mode === 'zw') && color)) && (
           <button
-            className={`swatch curve ${row.hidden ? 'off' : ''}`}
+            className={`swatch curve ${row.hidden ? 'off' : ''} ${menuAt ? 'open' : ''}`}
             style={row.hidden ? undefined : { background: color }}
-            title={`${row.hidden ? 'Show' : 'Hide'} ${kind === 'curve' ? 'curve' : kind === 'graph' ? 'graph' : 'on the plane'}`}
-            onClick={() => toggleHidden(row.id)}
+            title="Colour, show or hide"
+            aria-haspopup="dialog"
+            onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
+          />
+        )}
+        {menuAt && color && (
+          <ColorMenu
+            anchor={menuAt}
+            color={color}
+            custom={!!row.color}
+            hidden={row.hidden}
+            what={kind === 'curve' ? 'curve' : kind === 'graph' ? 'graph' : 'point'}
+            onColor={(c) => setColor(row.id, c)}
+            onToggleHidden={() => { toggleHidden(row.id); closeMenu(); }}
+            onClose={closeMenu}
           />
         )}
         {kind === 'error' && <span className="err-dot" title={result.error}>!</span>}
@@ -160,15 +178,14 @@ function ExpressionCard({ row, index, result, color, notShown }: {
         {kind === 'curve' && (
           <div className="meta">
             curve · {result.label}
-            {mode === 'zw' && <> · z{String(index + 1).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[+d])}</>}
-            {mode !== 'parametric' && mode !== 'plane' && mode !== 'zw' && <span className="meta-note"> · shown in Parametric, Plane and z → w modes</span>}
+            {!['parametric', 'plane', 'zw', 'domain', 'vector'].includes(mode) && <span className="meta-note"> · shown in Parametric, Plane, z → w, Domain and Vector modes</span>}
           </div>
         )}
         {kind === 'curve' && <TRange row={row} param={result.param} />}
         {kind === 'graph' && (
           <div className="meta">
-            graph · y = f(x)
-            {mode !== 'real' && <span className="meta-note"> · shown in Real mode</span>}
+            graph · {result.axis === 'x' ? 'x = f(y)' : 'y = f(x)'}
+            {!['real', 'plane', 'domain', 'vector'].includes(mode) && <span className="meta-note"> · shown in Real, Plane, Domain and Vector modes</span>}
           </div>
         )}
         {kind === 'funcdef' && <div className="meta">function {result.name}</div>}

@@ -5,9 +5,10 @@ import type { Settings } from '../store';
 
 const tmp = new THREE.Color();
 
-// Samples w = fn(x + iy) on a grid and builds the coloured surface geometry.
+// Samples w = fn(x + iy) on a grid over the view square (centre ± range) and builds the coloured
+// surface geometry, in data coordinates.
 export function buildSurface(fn: (x: number, y: number) => Complex, s: Settings, mode: Mode) {
-  const N = s.resolution, R = s.range, H = s.maxHeight;
+  const N = s.resolution, R = s.range, H = s.maxHeight, cx = s.centerX, cy = s.centerY;
   const n = N + 1;
   const cap = H * 2 + 1; // beyond the clip planes, so steep walls are cut cleanly
   const lo = mode.signed ? -cap : 0;
@@ -16,9 +17,9 @@ export function buildSurface(fn: (x: number, y: number) => Complex, s: Settings,
   const valid = new Uint8Array(n * n);
 
   for (let j = 0; j < n; j++) {
-    const y = -R + (2 * R * j) / N;
+    const y = cy - R + (2 * R * j) / N;
     for (let i = 0; i < n; i++) {
-      const x = -R + (2 * R * i) / N;
+      const x = cx - R + (2 * R * i) / N;
       const k = j * n + i;
       pos[3 * k] = x;
       pos[3 * k + 1] = y;

@@ -2,12 +2,18 @@ import type Complex from 'complex.js';
 import { useStore, type Settings } from '../store';
 import { SEQUENTIAL_LUT, sequentialIndex } from '../modes';
 import { View2DCanvas, drawArrow } from './View2D';
+import { drawGraphs, type GraphItem } from './RealPlot2D';
+import { drawCurveLines, useSampledCurves } from './PlanePlot2D';
+import type { CurveItem } from './Parametric3D';
+import { useCurveDrawing } from './drawCurve';
 
 type Fn = (x: number, y: number) => Complex;
 export type Probe2D = { label: string; x: number; y: number; w: Complex };
 
 // Flat 2D vector field of w = f(z): one arrow per grid cell, direction = arg w, colour = |w|.
-export function VectorPlot2D({ plots, settings, probe, onProbe }: {
+export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }: {
+  graphs: GraphItem[];
+  curves: CurveItem[];
   plots: { label: string; fn: Fn }[];
   settings: Settings;
   probe: Probe2D | null;
@@ -15,11 +21,17 @@ export function VectorPlot2D({ plots, settings, probe, onProbe }: {
 }) {
   const lut = SEQUENTIAL_LUT[useStore((s) => s.theme)];
 
+  const sampled = useSampledCurves(curves);
+  const draw = useCurveDrawing();
+
   return (
     <View2DCanvas
       settings={settings}
       marker={probe}
-      deps={[plots, lut]}
+      deps={[plots, lut, graphs, sampled, draw.version]}
+      drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); }}
+      grab={draw.grab}
+      drawTop={draw.paint}
       drawUnder={(g, v) => {
         const R = settings.range, n = settings.arrowDensity, H = settings.maxHeight;
         const cell = (2 * R) / n;

@@ -10,11 +10,21 @@
 | Domain (2D) | — every point z of the plane painted by w = f(z): first visible surface | arg w (colour wheel), brightness \|w\| (0 black, ∞ white) |
 | Vector (2D) | — (arrows on the plane, direction = arg w; optional Pólya field conj f) | \|w\| (purple → yellow) |
 | Parametric | — curves `z = x(t) + iy(t)` drawn as (t, x, y) or (x, y, t) | one colour per curve |
-| Real (2D) | — graphs `y = f(x)` of a real x, e.g. `y = real(zeta(x))` | one colour per graph |
+| Real (2D) | — graphs `y = f(x)` of a real x (and `x = f(y)`), e.g. `y = real(zeta(x))` | one colour per graph |
 | Plane (2D) | — the complex plane: curves z(t), and every number of the list as a point or a vector from 0 | one colour per curve / number |
 | z → w (2D) | — two planes: curves z(t) and numbers on the left, their images f(z(t)) under each function on the right | a curve and its images share a colour |
 
-A line `z = …` in terms of `t` (also `z(s) = …`, or a bare expression in `t`) is a parametric curve.
+In the 3D surface modes (Mod · Arg, Re · Im, Im · Re) the wheel zooms towards the point under the pointer: the
+point of the surface it is over (or of the complex plane at height 0), which stays put while the box shows a
+smaller or larger square around it. The box always shows centre ± range, the same view as the 2D modes, and the
+grid, the Re and Im axes and their numbers follow it. A right drag (or shift + left drag) slides the surface
+through the box, which stays where it is: the point of the plane you grab stays under the pointer. A plain left
+drag rotates. Parametric mode still zooms about its centre, and its right drag moves the camera.
+
+A line `z = …` in terms of `t` (also `z(s) = …`, a bare expression in `t`, or a named function of `t` such as
+`b(t) = t + t^2 i`, which other lines can still call) is a parametric curve. Every curve has a name: give it one
+with a letter and an optional subscript, `C_1 = e^{it}` (or `C_1(t) = …`), or leave it unnamed and it is called
+C, C₁, C₂, … in order (skipping names in use). Drawn curves are written with their name.
 Parametric mode draws it in 3D as (t, x(t), y(t)) by default, or as (x(t), y(t), t) with the switch in the
 top-left bar, where the default t interval is set too (`0` to `2π`, accepts `pi`). Each curve can have its own
 interval, `a ≤ t ≤ b` under it in the list (empty boxes = the default). In Parametric mode the bar's interval is
@@ -24,14 +34,24 @@ walls of the box (each can be turned off in the settings).
 
 Plane mode draws the same curves flat on the complex plane (drag to move, scroll to zoom at the cursor), together
 with every complex number in the list (`2+i`, `a = 2i+2`), labelled with its name. Points or vectors from 0 are
-picked in the top-left bar; a number's dot in the list hides or shows it. A number written as a constant
+picked in the top-left bar; a number's dot in the list opens its colour menu (below). A number written as a constant
 (`a = 2+i`, `3i`, `\pi/2`) can be dragged with the mouse, here and in the z plane of z → w: its line is rewritten
 with the new value (rounded to suit the zoom) and everything that uses it updates as it moves. A number computed
 from others (`b = a^2`) is not draggable.
 
+**Curves** (top-left bar, Plane, z → w, Domain and Vector modes): shows or hides the curves of the list in that
+mode (in z → w with their images); each mode remembers its own choice, and curves are shown by default. Drawing a
+curve switches them back on.
+
+**Draw** (top-left bar, Plane, z → w, Domain and Vector modes; Domain and Vector also show the curves over the colouring or the field): drag on the z plane to draw a curve by hand. When you let go
+it is fitted by trigonometric interpolation and added to the list as a parametric curve, using as few terms as
+keep it within a couple of pixels of the stroke. A closed stroke (ending near its start) becomes a Fourier series
+`z = Σ cₖ e^{ikt}`, 0 ≤ t ≤ 2π; an open one becomes a cosine series `z = Σ aₖ cos(kt)`, 0 ≤ t ≤ π (a Chebyshev
+expansion, smooth at the ends). Numbers can still be dragged while drawing; Esc or the button turns it off.
+
 z → w mode shows how a function maps curves. The z plane on the left has the curves `z = x(t) + iy(t)` and the
 numbers of the list; the w plane on the right has their images under every visible function (`w = …` or
-`f(z) = …`). A curve on line n is called zₙ, and its image under f is labelled f(zₙ) in the same colour; an arrow
+`f(z) = …`). A curve keeps its name (C, C₁, … or its own), and its image under f is labelled f(C₁) in the same colour; an arrow
 on each shows the direction of increasing t. With two or more functions, each one's images get their own dash
 pattern. Hovering a point of a curve or of an image marks it in both planes; each plane is dragged and zoomed on
 its own, and **fit** frames the w plane around the images. Numbers are drawn as points or as vectors from 0 (the
@@ -43,16 +63,45 @@ too dense to read. Slow functions (ζ, Γ) are drawn coarse first and sharpen wi
 
 Real mode draws ordinary graphs: a line `y = …` in terms of a real `x`. Its value may go through complex numbers
 (`y = imag(zeta(x+i))`) and is drawn wherever it comes out real, so `y = sqrt(x)` stops at 0. `real(…)` and
-`imag(…)` are the same as `Re(…)` and `Im(…)`.
+`imag(…)` are the same as `Re(…)` and `Im(…)`. The other way round, `x = …` in terms of `y` is a graph too (`x = 2` is a vertical line,
+`x = y^2` a sideways parabola). Graphs are also drawn on the complex plane in the Plane, Domain and Vector modes,
+with x = Re z and y = Im z, so `x = 2` and `y = 3` mark those lines over the colouring or the field.
 
-Write functions of `z`, of its parts `x` = Re z and `y` = Im z, or mix them: `w = x^2 + iy + z^2`.
+Colours: curves, graphs and numbers take the palette's colours in list order. Click a line's coloured dot to open
+its colour menu: twelve presets (red, orange, yellow, green, teal, blue, indigo, purple, pink, brown, grey, black),
+**Custom…** for any colour from the picker, **Auto** to go back to the palette, and show/hide. A chosen colour is
+saved with the line and doesn't shift the colours of the others.
+
+Write functions of `z`, of its parts `x` = Re z and `y` = Im z, or mix them: `w = x^2 + iy + z^2`. Built-in constants:
+`i`, `e`, `π` (`\pi`), `τ` (`\tau` = 2π, also accepted in the t-range boxes as `tau`) and `γ` (`\gamma`, the
+Euler–Mascheroni constant 0.5772156649…).
+
+Derivatives come in two notations: `\frac{d}{dz}(…)` (type `d/dz`), also `\frac{d^2}{dz^2}` and `\frac{df}{dz}`,
+and primes on a function: `f'(z)`, `f''(z)` for one you defined, or a built-in such as `\sin'(z)`, `\zeta'(z)`,
+`\Gamma'(z)`. They are computed numerically, so they work for every function: a 4-point central difference for the
+first derivative and Cauchy's integral formula on a small circle for higher ones (about 11 correct digits, e.g.
+ζ′(2) = −0.937548254…, Γ′(1) = −γ). `d/dt` differentiates a curve (its velocity), `d/dx` a graph `y = …` in Real
+mode; on a surface `d/dx` and `d/dy` are the partial derivatives along Re z and Im z. Results smaller than the
+round-off of the numerical method (estimated from the function values it used) are set to exactly 0, so an
+identically zero derivative such as `d^3/dz^3 z^2` comes out as 0 rather than random specks of 10⁻¹³.
 
 All functions are listed by category under **ƒ Functions** in the sidebar; clicking one inserts it at the caret.
+
+Contour integrals: write the curve's name under ∫, `\int_C (z^2+z)\,dz` or `\int_{C_1}` (type `int`: ∫ comes with
+only a lower slot, for the curve; `^` adds an upper limit) or `\oint_C` (`oint`). The result is ∫ f(C(t)) C′(t) dt over that curve's own t interval (the
+`a ≤ t ≤ b` boxes under it, or the default), by 600-node composite Gauss–Legendre quadrature: about 13 correct
+digits for smooth integrands (∮ 1/z dz = 2πi on the unit circle). With both limits, `\int_a^b f(z)\,dz` runs along
+the straight segment from a to b, which also gives ordinary integrals (`\int_0^\pi \sin(t)\,dt` = 2) and, with a
+limit in z, new functions (`w = \int_0^z e^{-s^2}\,ds` = (√π/2) erf z). The variable after d is bound inside the
+integral.
+
 `log` is base 10, `\log_{b}` any base, `ln` natural.
 
-Special functions: `z!` (= Γ(z+1)), `Gamma(z)` → Γ, `zeta(z)` → Riemann ζ.
+Special functions: `z!` (= Γ(z+1)), `Gamma(z)` → Γ, `zeta(z)` → Riemann ζ, `erf(z)` and `erfc(z)` (error functions).
 Γ comes from mathjs (Lanczos). ζ is computed in `src/math/special.ts` with Borwein's η-series
 for Re s ≥ 0, and with the functional equation for Re s < 0. Against mpmath its relative error is ≈ 1e-13.
+erf and erfc (also in `special.ts`) use the Maclaurin series for |Re z| < 2 and a continued fraction for erfc
+when Re z ≥ 2 (with erf(−z) = −erf z); against mpmath their relative error is ≤ 1e-13 over the plane.
 
 ```bash
 npm install
@@ -81,9 +130,12 @@ UI colours are CSS variables in `src/styles.css` (`[data-theme='dark']`); scene 
 | `src/graph/View2D.tsx` | Shared 2D view of the plane: grid, axes, drag, hover |
 | `src/graph/DomainPlot2D.tsx` | Domain mode: domain colouring of w = f(z), built progressively |
 | `src/graph/VectorPlot2D.tsx` | Vector mode: arrows of w = f(z) |
-| `src/graph/RealPlot2D.tsx` | Real mode: graphs y = f(x) |
+| `src/graph/RealPlot2D.tsx` | Real mode: graphs y = f(x), x = f(y); drawGraphs, also used by the Plane, Domain and Vector modes |
 | `src/graph/PlanePlot2D.tsx` | Plane mode: curves z(t) and numbers as points or vectors |
 | `src/graph/ZWPlot2D.tsx` | z → w mode: curves in the z plane and their images in the w plane |
+| `src/graph/drawCurve.ts`, `src/math/fourierFit.ts` | Draw mode: freehand strokes fitted as Fourier / cosine series |
+| `src/components/ColorMenu.tsx` | The colour menu of a line's swatch: preset colours, a picker, Auto, show/hide |
+| `src/recovery.tsx` | Recovery: a screen after a visit that froze or crashed while loading, a banner after a long freeze or an error (hide all lines / clear saved data / reload) |
 | `src/graph/Parametric3D.tsx` | Parametric mode: 3D curves, their shadows and axes |
 | `src/math/special.ts` | Γ, z!, ζ |
 | `src/math/catalog.ts` | Entries of the Functions panel |

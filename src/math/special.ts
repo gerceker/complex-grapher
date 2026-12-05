@@ -76,3 +76,45 @@ export function zeta(s: Complex): Complex {
     .mul(gamma(oneMinus))
     .mul(zetaRight(oneMinus));
 }
+
+// Error function for complex z, erf z = (2/√π) ∫₀ᶻ e^{−t²} dt, and erfc z = 1 − erf z.
+//  - |Re z| < 2: the Maclaurin series (2/√π) Σ (−1)ⁿ z²ⁿ⁺¹ / (n! (2n+1)). Its terms can grow to
+//    about e^{|z|²} while the sum is about e^{−Re z²}, so it loses a factor e^{2(Re z)²} ≤ e⁸ to
+//    cancellation: fine here, including far up the imaginary axis where erf grows like e^{y²}.
+//  - Re z ≥ 2: the continued fraction erfc z = e^{−z²}/√π · 1/(z + ½/(z + 1/(z + 3⁄2/(z + …)))),
+//    which converges quickly away from the origin in the right half-plane.
+//  - Re z < 0: erf(−z) = −erf z, erfc(−z) = 2 − erfc z.
+const TWO_OVER_SQRT_PI = 2 / Math.sqrt(Math.PI);
+
+function erfSeries(z: Complex): Complex {
+  const z2 = z.mul(z).neg();
+  let term = z; // (−z²)ⁿ z / n!
+  let sum = z;
+  for (let n = 1; n < 6000; n++) {
+    term = term.mul(z2).div(n);
+    const add = term.div(2 * n + 1);
+    sum = sum.add(add);
+    if (Math.hypot(add.re, add.im) <= 1e-17 * Math.hypot(sum.re, sum.im) && n > Math.hypot(z.re, z.im) ** 2) break;
+  }
+  return sum.mul(TWO_OVER_SQRT_PI);
+}
+
+/** erfc z for Re z ≥ 2, by the continued fraction (evaluated from the tail). */
+function erfcFraction(z: Complex): Complex {
+  const N = 120;
+  let t = z;
+  for (let k = N; k >= 1; k--) t = z.add(new Complex(k / 2, 0).div(t));
+  return z.mul(z).neg().exp().div(t.mul(Math.sqrt(Math.PI)));
+}
+
+export function erf(z: Complex): Complex {
+  if (z.re < 0) return erf(z.neg()).neg();
+  if (z.re < 2) return erfSeries(z);
+  return new Complex(1, 0).sub(erfcFraction(z));
+}
+
+export function erfc(z: Complex): Complex {
+  if (z.re < 0) return new Complex(2, 0).sub(erfc(z.neg()));
+  if (z.re < 2) return new Complex(1, 0).sub(erfSeries(z));
+  return erfcFraction(z);
+}

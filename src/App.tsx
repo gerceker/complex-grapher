@@ -25,9 +25,19 @@ export default function App() {
 
   // Compile only the non-empty lines, so adding or removing blank lines (Enter, the trailing
   // empty row) changes nothing and triggers no recomputation.
-  const filled = rows.map((r) => r.latex).filter((l) => l.trim());
+  const filledRows = rows.filter((r) => r.latex.trim());
+  const filled = filledRows.map((r) => r.latex);
   const filledKey = filled.join('\u0000');
-  const compiled = useMemo(() => compileProgram(filledKey ? filledKey.split('\u0000') : []), [filledKey]);
+  // Contour integrals ∫_b need each curve's t interval; only then do the intervals matter here.
+  const hasIntegral = filled.some((l) => /\\o?int/.test(l));
+  const tRanges = filledRows.map((r) => ({ tMin: r.tMin ?? defTMin, tMax: r.tMax ?? defTMax }));
+  const rangesKey = hasIntegral ? tRanges.map((r) => `${r.tMin},${r.tMax}`).join(';') : '';
+  const compiled = useMemo(
+    () => compileProgram(filledKey ? filledKey.split('\u0000') : [], tRanges),
+    // tRanges is described by rangesKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filledKey, rangesKey]
+  );
 
   // Keep each plot's function identical while neither its own line nor any definition changed,
   // so its surface isn't rebuilt (expensive for ζ or Γ) when you type in another line.
@@ -37,7 +47,7 @@ export default function App() {
     const next = new Map<string, CachedFn>();
     const out = compiled.map((r, i) => {
       if (r.kind !== 'plot' && r.kind !== 'curve' && r.kind !== 'graph') return r;
-      const sig = `${r.kind}\u0002${defs}\u0001${filled[i]}`;
+      const sig = `${r.kind}\u0002${defs}\u0001${filled[i]}\u0003${rangesKey}`;
       const fn = fnCache.current.get(sig) ?? next.get(sig) ?? r.fn;
       next.set(sig, fn);
       return fn === r.fn ? r : ({ ...r, fn } as LineResult);
@@ -56,10 +66,15 @@ export default function App() {
   const curves: CurveItem[] = [];
   const numbers: NumberItem[] = [];
   const graphs: GraphItem[] = [];
-  // Curves and numbers take colours in list order, the same in every mode.
+  // Curves and numbers take colours in list order, the same in every mode, unless a line has its
+  // own colour (which doesn't shift the others).
   const curveColor: Record<string, string> = {}; // by row id, for the sidebar swatches
   const palette = CURVE_COLORS[theme];
-  const nextColor = (id: string) => (curveColor[id] = palette[Object.keys(curveColor).length % palette.length]);
+  let colorCount = 0;
+  const nextColor = (id: string) => {
+    const auto = palette[colorCount++ % palette.length];
+    return (curveColor[id] = rows.find((r) => r.id === id)?.color || auto);
+  };
   results.forEach((r, i) => {
     const row = rows[i];
     if (r.kind === 'plot' && !row.hidden) plots.push({ key: row.id, label: r.label, line: i + 1, fn: r.fn });
@@ -67,14 +82,14 @@ export default function App() {
       const color = nextColor(row.id);
       if (!row.hidden) {
         curves.push({
-          key: row.id, label: r.label, fn: r.fn as CurveItem['fn'], color, line: i + 1,
+          key: row.id, label: r.label, name: r.name, fn: r.fn as CurveItem['fn'], color, line: i + 1,
           tMin: row.tMin ?? defTMin, tMax: row.tMax ?? defTMax,
         });
       }
     }
     if (r.kind === 'graph') {
       const color = nextColor(row.id);
-      if (!row.hidden) graphs.push({ key: row.id, label: `y · line ${i + 1}`, fn: r.fn as GraphItem['fn'], color });
+      if (!row.hidden) graphs.push({ key: row.id, label: `${r.axis} · line ${i + 1}`, axis: r.axis, fn: r.fn as GraphItem['fn'], color });
     }
     if (r.kind === 'value' && isFinite(r.value.re) && isFinite(r.value.im)) {
       const color = nextColor(row.id);

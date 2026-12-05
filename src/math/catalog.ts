@@ -81,11 +81,27 @@ export const CATALOG: CatalogGroup[] = [
     ],
   },
   {
+    name: 'Calculus',
+    items: [
+      item('\\frac{d}{dz}', '\\frac{d}{dz}\\left(#0\\right)', 'derivative with respect to z'),
+      item('\\frac{d^2}{dz^2}', '\\frac{d^2}{dz^2}\\left(#0\\right)', 'second derivative with respect to z'),
+      item("f'", "#0'\\left(\\placeholder{}\\right)", "derivative of a function: f'(z), also \\sin'(z), \\zeta'(z)"),
+      item("f''", "#0''\\left(\\placeholder{}\\right)", "second derivative of a function: f''(z)"),
+      item('\\frac{d}{dt}', '\\frac{d}{dt}\\left(#0\\right)', 'derivative of a curve with respect to t (its velocity)'),
+      item('\\frac{d}{dx}', '\\frac{d}{dx}\\left(#0\\right)', 'derivative with respect to x (Real mode), or ∂/∂x = ∂/∂ Re z'),
+      item('\\int_C', '\\int_{#0}\\placeholder{}\\,dz', 'contour integral along a curve of the list (C, C₁, … or its own name), over its t interval'),
+      item('\\oint_C', '\\oint_{#0}\\placeholder{}\\,dz', 'contour integral around a closed curve of the list'),
+      item('\\int_a^b', '\\int_{#0}^{\\placeholder{}}\\placeholder{}\\,dz', 'integral along the straight segment from a to b (also real integrals, with dt)'),
+    ],
+  },
+  {
     name: 'Special',
     items: [
       item('\\Gamma', call('\\Gamma'), 'gamma function'),
       item('\\square!', '#0!', 'factorial, Γ(z+1)'),
       item('\\zeta', call('\\zeta'), 'Riemann zeta function'),
+      item(op('erf'), call(op('erf')), 'error function, (2/√π) ∫₀ᶻ e^{−t²} dt'),
+      item(op('erfc'), call(op('erfc')), 'complementary error function, 1 − erf z'),
     ],
   },
   {
@@ -98,6 +114,8 @@ export const CATALOG: CatalogGroup[] = [
       item('i', 'i', 'imaginary unit'),
       item('e', 'e', 'Euler’s number'),
       item('\\pi', '\\pi', 'pi'),
+      item('\\tau', '\\tau', 'tau, τ = 2π (one full turn)'),
+      item('\\gamma', '\\gamma', 'Euler–Mascheroni constant γ ≈ 0.5772'),
     ],
   },
 ];
