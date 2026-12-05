@@ -228,7 +228,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
   return (
     <main className="stage" ref={stageRef}>
       {mode.kind === 'vector' ? (
-        <VectorPlot2D plots={plots} graphs={graphs} curves={curves} settings={settings} probe={probe} onProbe={setProbe} />
+        <VectorPlot2D plots={plots} graphs={graphs} curves={curves} numbers={numbers} settings={settings} probe={probe} onProbe={setProbe} />
       ) : domainMode ? (
         <DomainPlot2D plot={plots[0] ?? null} graphs={graphs} curves={curves} settings={settings} probe={probe} onProbe={setProbe} />
       ) : realMode ? (

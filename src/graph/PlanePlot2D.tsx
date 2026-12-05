@@ -99,6 +99,45 @@ export function drawCurveLines(g: CanvasRenderingContext2D, v: View2D, sampled: 
 }
 const HIT_PX = 10; // how close the pointer must be to pick something
 
+/** The numbers of the list: a dot (or an arrow from 0), with the name next to it. */
+export function drawNumbers(g: CanvasRenderingContext2D, v: View2D, numbers: NumberItem[], asVectors = false) {
+  g.save();
+  g.font = '600 12px "Space Grotesk Variable", sans-serif';
+  g.textBaseline = 'bottom';
+  for (const n of numbers) {
+    const X = v.px(n.value.re), Y = v.py(n.value.im);
+    if (asVectors) {
+      const len = Math.hypot(X - v.ox, Y - v.oy);
+      if (len > 0.5) drawArrow(g, v.ox, v.oy, Math.atan2(Y - v.oy, X - v.ox), len, n.color, { fromTail: true, width: 2.4, head: Math.min(12, len * 0.5) });
+    }
+    if (!asVectors || Math.hypot(X - v.ox, Y - v.oy) <= 0.5) {
+      g.beginPath();
+      g.arc(X, Y, 6.5, 0, Math.PI * 2);
+      g.fillStyle = n.color;
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = v.C.bg;
+      g.stroke();
+    }
+    // Label on the side away from the origin, so it doesn't sit on the arrow.
+    const right = n.value.re >= 0;
+    g.textAlign = right ? 'left' : 'right';
+    g.fillStyle = n.color;
+    outlined(g, v.C, n.label, X + (right ? 9 : -9), Y - 6);
+  }
+  g.restore();
+}
+
+/** The number closest to screen point (sx, sy), within reach of the pointer. */
+export function numberAt(numbers: NumberItem[], sx: number, sy: number, v: View2D, reach = HIT_PX) {
+  let best: NumberItem | null = null, bestD = reach;
+  for (const n of numbers) {
+    const d = Math.hypot(v.px(n.value.re) - sx, v.py(n.value.im) - sy);
+    if (d < bestD) { bestD = d; best = n; }
+  }
+  return best;
+}
+
 export function PlanePlot2D({ curves, numbers, graphs, settings, probe, onProbe }: {
   curves: CurveItem[];
   graphs: GraphItem[];
@@ -122,30 +161,7 @@ export function PlanePlot2D({ curves, numbers, graphs, settings, probe, onProbe 
         drawGraphs(g, v, graphs);
         drawCurveLines(g, v, sampled);
 
-        // Numbers: a dot, or an arrow from 0, with the name next to it.
-        g.font = '600 12px "Space Grotesk Variable", sans-serif';
-        g.textBaseline = 'bottom';
-        for (const n of numbers) {
-          const X = v.px(n.value.re), Y = v.py(n.value.im);
-          if (asVectors) {
-            const len = Math.hypot(X - v.ox, Y - v.oy);
-            if (len > 0.5) drawArrow(g, v.ox, v.oy, Math.atan2(Y - v.oy, X - v.ox), len, n.color, { fromTail: true, width: 2.4, head: Math.min(12, len * 0.5) });
-          }
-          if (!asVectors || Math.hypot(X - v.ox, Y - v.oy) <= 0.5) {
-            g.beginPath();
-            g.arc(X, Y, 6.5, 0, Math.PI * 2);
-            g.fillStyle = n.color;
-            g.fill();
-            g.lineWidth = 2;
-            g.strokeStyle = v.C.bg;
-            g.stroke();
-          }
-          // Label on the side away from the origin, so it doesn't sit on the arrow.
-          const right = n.value.re >= 0;
-          g.textAlign = right ? 'left' : 'right';
-          g.fillStyle = n.color;
-          outlined(g, v.C, n.label, X + (right ? 9 : -9), Y - 6);
-        }
+        drawNumbers(g, v, numbers, asVectors);
       }}
       onHover={(at) => {
         if (!at) return onProbe(null);

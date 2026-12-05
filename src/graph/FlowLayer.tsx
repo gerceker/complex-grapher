@@ -8,8 +8,8 @@ type Fn = (x: number, y: number) => Complex;
 
 // Flow view of Vector mode: particles carried by the field w = f(z) (or its Pólya field conj f,
 // which for an analytic f is the velocity of an ideal fluid), each leaving a fading trail.
-// They live in data coordinates; the layer is a transparent canvas over the plane, so the
-// grid, axes, curves and graphs stay visible below it.
+// They live in data coordinates; the layer lies under the plane's (then transparent) canvas,
+// so the grid, axes, curves, graphs and points are drawn over the trails.
 
 const BUDGET_MS = 12; // field evaluations per frame stop after this (slow functions such as ζ)
 const FADE = 0.07; // trail fade per frame
@@ -22,7 +22,7 @@ type Particle = { x: number; y: number; age: number; life: number };
 const PROBE_FRAMES = 45, SLOW_FRAME_MS = 40;
 let preferCpu = false;
 
-export function FlowLayer({ fn, settings, lut }: { fn: Fn | null; settings: Settings; lut: Float32Array | number[] }) {
+export function FlowLayer({ fn, settings, lut, bg }: { fn: Fn | null; settings: Settings; lut: Float32Array | number[]; bg: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [cpu, setCpu] = useState(preferCpu);
   // The loop reads the latest props without restarting.
@@ -148,5 +148,5 @@ export function FlowLayer({ fn, settings, lut }: { fn: Fn | null; settings: Sett
   }, [cpu]);
 
   // A new canvas element when switching: a canvas keeps the kind of context it was first given.
-  return <canvas key={cpu ? 'cpu' : 'gpu'} ref={ref} className="flow-layer" aria-hidden />;
+  return <canvas key={cpu ? 'cpu' : 'gpu'} ref={ref} className="flow-layer" style={{ background: bg }} aria-hidden />;
 }

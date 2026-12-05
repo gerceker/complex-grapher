@@ -47,6 +47,8 @@ along it (thousands, set by the density slider), each with a fading trail, faste
 With the Pólya field on, this is the flow of an ideal fluid with complex potential ∫f: `w = z + 1/z` is the flow
 around the unit circle, `w = 1/z` a source at 0, `w = i/z` a vortex. With several functions, Flow follows the first
 visible one. Where the browser has no real GPU for its 2D canvas, the particle layer switches to a CPU canvas by itself.
+Vector mode also shows the numbers of the list as points (over the arrows or the flow); a number written as a
+constant (`a = 1 + i`) can be dragged there, as in Plane mode, and hovering a point probes it.
 
 **Curves** (top-left bar, Plane, z → w, Domain and Vector modes): shows or hides the curves of the list in that
 mode (in z → w with their images); each mode remembers its own choice, and curves are shown by default. Drawing a

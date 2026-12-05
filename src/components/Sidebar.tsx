@@ -124,7 +124,7 @@ function ExpressionCard({ row, index, result, color, notShown }: {
             onClick={() => toggleHidden(row.id)}
           />
         )}
-        {(kind === 'curve' || kind === 'graph' || (kind === 'value' && (mode === 'plane' || mode === 'zw') && color)) && (
+        {(kind === 'curve' || kind === 'graph' || (kind === 'value' && (mode === 'plane' || mode === 'zw' || mode === 'vector') && color)) && (
           <button
             className={`swatch curve ${row.hidden ? 'off' : ''} ${menuAt ? 'open' : ''}`}
             style={row.hidden ? undefined : { background: color }}

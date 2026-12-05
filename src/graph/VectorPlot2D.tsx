@@ -1,26 +1,29 @@
 import type Complex from 'complex.js';
 import { useStore, type Settings } from '../store';
+import { SCENE } from '../theme';
 import { SEQUENTIAL_LUT, sequentialIndex } from '../modes';
 import { View2DCanvas, drawArrow } from './View2D';
 import { drawGraphs, type GraphItem } from './RealPlot2D';
-import { drawCurveLines, useSampledCurves } from './PlanePlot2D';
+import { drawCurveLines, drawNumbers, grabNumber, numberAt, useSampledCurves, type NumberItem } from './PlanePlot2D';
 import type { CurveItem } from './Parametric3D';
 import { useCurveDrawing } from './drawCurve';
 import { FlowLayer } from './FlowLayer';
 
 type Fn = (x: number, y: number) => Complex;
-export type Probe2D = { label: string; x: number; y: number; w: Complex };
+export type Probe2D = { label: string; x: number; y: number; w: Complex; kind?: 'number' };
 
 // Flat 2D vector field of w = f(z): one arrow per grid cell, direction = arg w, colour = |w|.
-export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }: {
+export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, onProbe }: {
   graphs: GraphItem[];
   curves: CurveItem[];
+  numbers: NumberItem[];
   plots: { label: string; fn: Fn }[];
   settings: Settings;
-  probe: Probe2D | null;
+  probe: { x: number; y: number } | null;
   onProbe: (p: Probe2D | null) => void;
 }) {
-  const lut = SEQUENTIAL_LUT[useStore((s) => s.theme)];
+  const theme = useStore((s) => s.theme);
+  const lut = SEQUENTIAL_LUT[theme];
 
   const sampled = useSampledCurves(curves);
   const draw = useCurveDrawing();
@@ -29,12 +32,16 @@ export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }
 
   return (
     <>
+    {/* The particles go under the plane's canvas, which is then transparent: grid, curves and
+        points stay on top of the trails. */}
+    {flow && <FlowLayer fn={plots[0]?.fn ?? null} settings={settings} lut={lut} bg={SCENE[theme].bg} />}
     <View2DCanvas
+      transparent={flow}
       settings={settings}
       marker={probe}
-      deps={[plots, lut, graphs, sampled, draw.version]}
-      drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); }}
-      grab={draw.grab}
+      deps={[plots, lut, graphs, sampled, draw.version, numbers]}
+      drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); drawNumbers(g, v, numbers); }}
+      grab={(sx, sy, v, hover) => grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
       drawTop={draw.paint}
       drawUnder={(g, v) => {
         if (flow) return; // the particles are drawn by the flow layer above
@@ -63,13 +70,15 @@ export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }
         }
       }}
       onHover={(at) => {
+        // Over a number of the list: probe the number.
+        const n = at && numberAt(numbers, at.sx, at.sy, at.v);
+        if (n) return onProbe({ kind: 'number', label: n.label, x: n.value.re, y: n.value.im, w: n.value });
         const p = plots[0];
         if (!at || !p) return onProbe(null);
         const w = p.fn(at.x, at.y);
         onProbe(isFinite(w.re) && isFinite(w.im) ? { label: p.label, x: at.x, y: at.y, w } : null);
       }}
     />
-    {flow && <FlowLayer fn={plots[0]?.fn ?? null} settings={settings} lut={lut} />}
     </>
   );
 }

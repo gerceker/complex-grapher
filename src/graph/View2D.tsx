@@ -37,7 +37,9 @@ export type Marker = { x: number; y: number } | null;
 /** What a pointer-down picked up: move gets the pointer's data position, end the release. */
 export type Grab = { move: (x: number, y: number, v: View2D) => void; end?: () => void; cursor?: string };
 
-export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, deps, real = false, pane = 'z', names, grab, drawTop }: {
+export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, deps, real = false, pane = 'z', names, grab, drawTop, transparent = false }: {
+  /** No background fill: something below shows through (Vector mode's flow layer). */
+  transparent?: boolean;
   /** Drawn last, above the marker (e.g. a stroke being drawn). */
   drawTop?: (g: CanvasRenderingContext2D, v: View2D) => void;
   /** A pointer-down at screen (sx, sy) may pick up something (a point, or start a drawing)
@@ -96,8 +98,11 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     cv.height = size.h * dpr;
     const g = cv.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = C.bg;
-    g.fillRect(0, 0, size.w, size.h);
+    if (transparent) g.clearRect(0, 0, size.w, size.h);
+    else {
+      g.fillStyle = C.bg;
+      g.fillRect(0, 0, size.w, size.h);
+    }
     const { px, py, x0, x1, y0, y1 } = view;
 
     const { step, minor } = niceStep(R);
@@ -175,7 +180,7 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     drawTop?.(g, view);
     // `view` is rebuilt from these each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, size, marker, scale, ox, oy, R, C, real, pane, ...deps]);
+  }, [settings, size, marker, scale, ox, oy, R, C, real, pane, transparent, ...deps]);
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
