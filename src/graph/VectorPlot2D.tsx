@@ -6,6 +6,7 @@ import { drawGraphs, type GraphItem } from './RealPlot2D';
 import { drawCurveLines, useSampledCurves } from './PlanePlot2D';
 import type { CurveItem } from './Parametric3D';
 import { useCurveDrawing } from './drawCurve';
+import { FlowLayer } from './FlowLayer';
 
 type Fn = (x: number, y: number) => Complex;
 export type Probe2D = { label: string; x: number; y: number; w: Complex };
@@ -24,7 +25,10 @@ export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }
   const sampled = useSampledCurves(curves);
   const draw = useCurveDrawing();
 
+  const flow = settings.vectorStyle === 'flow';
+
   return (
+    <>
     <View2DCanvas
       settings={settings}
       marker={probe}
@@ -33,6 +37,7 @@ export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }
       grab={draw.grab}
       drawTop={draw.paint}
       drawUnder={(g, v) => {
+        if (flow) return; // the particles are drawn by the flow layer above
         const R = settings.range, n = settings.arrowDensity, H = settings.maxHeight;
         const cell = (2 * R) / n;
         // Arrows sit on a fixed lattice in the plane, so they slide with it when dragging.
@@ -64,5 +69,7 @@ export function VectorPlot2D({ plots, graphs, curves, settings, probe, onProbe }
         onProbe(isFinite(w.re) && isFinite(w.im) ? { label: p.label, x: at.x, y: at.y, w } : null);
       }}
     />
+    {flow && <FlowLayer fn={plots[0]?.fn ?? null} settings={settings} lut={lut} />}
+    </>
   );
 }

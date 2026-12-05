@@ -306,9 +306,9 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
         {realMode ? null : domainMode
           ? (plots.length ? `line ${plots[0].line}${plots.length > 1 ? ' (the first visible surface)' : ''}` : 'no surface to show')
           : mode.kind === 'vector'
-          ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}`
+          ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}${settings.vectorStyle === 'flow' && plots.length > 1 ? ` · flow of line ${plots[0].line}` : ''}`
           : `${mode.signed ? `|${mode.heightLabel}|` : mode.heightLabel} ≤ ${fmtNum(settings.maxHeight)}`}
-      </div>{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
+      </div>{mode.kind === 'vector' && <VectorStyleSwitch />}{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
 
       <div className="legend">
         {curveMode || planeMode || realMode || zwMode ? (
@@ -362,7 +362,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
             </>
           ) : mode.kind === 'vector' ? (
             <>
-              <div><span className="k">arrow</span> {settings.polya ? 'conj w' : 'w'}</div>
+              <div><span className="k">{settings.vectorStyle === 'flow' ? 'flow' : 'arrow'}</span> {settings.polya ? 'conj w' : 'w'}</div>
               <div><span className="k">colour</span> |w|</div>
             </>
           ) : (
@@ -430,6 +430,22 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
 
 // Parametric and Plane modes: the t interval, plus which way the axes go (Parametric)
 // or how numbers are drawn (Plane).
+/** Vector mode: arrows on a lattice, or a flow of particles along the field. */
+function VectorStyleSwitch() {
+  const style = useStore((st) => st.settings.vectorStyle);
+  const set = useStore((st) => st.setSettings);
+  return (
+    <div className="seg seg-float" role="radiogroup" aria-label="Vector field as">
+      {([['arrows', 'Arrows', 'Arrows on a grid: direction arg w, colour |w|'],
+        ['flow', 'Flow', 'Particles flowing along the field, faster and brighter where |w| is larger (with the Pólya field: the flow of an ideal fluid)']] as const).map(([k, text, title]) => (
+        <button key={k} role="radio" aria-checked={style === k} className={style === k ? 'on' : ''} title={title} onClick={() => set({ vectorStyle: k })}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Curves on/off in the current 2D mode (Plane, z → w, Domain, Vector); on by default. */
 function CurvesButton() {
   const modeKey = useStore((st) => st.mode);

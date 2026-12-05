@@ -22,6 +22,7 @@ export type Settings = {
   arrowDensity: number; // vector mode: arrows per side
   arrowScale: boolean; // vector mode: arrow length ∝ |w| (otherwise all equal)
   polya: boolean; // vector mode: draw the Pólya field conj(f)
+  vectorStyle: 'arrows' | 'flow'; // vector mode: arrows on a lattice, or particles flowing along the field
   centerX: number; // vector (2D) mode: view centre, moved by dragging
   centerY: number;
   tMin: number; // parametric mode: parameter interval
@@ -79,7 +80,7 @@ function withTrailing(rows: Row[]): Row[] {
 
 export const DEFAULT_SETTINGS: Settings = {
   range: 3, maxHeight: 6, resolution: 140, contours: false, grid: true, zoomHeight: true,
-  arrowDensity: 24, arrowScale: false, polya: false, centerX: 0, centerY: 0,
+  arrowDensity: 24, arrowScale: false, polya: false, vectorStyle: 'arrows', centerX: 0, centerY: 0,
   tMin: 0, tMax: 2 * Math.PI, paramOrder: 'txy', curveShadow: true, curveShadowX: true, curveShadowY: true,
   numberStyle: 'point', curvesOff: {}, wCenterX: 0, wCenterY: 0, wRange: 3,
 };

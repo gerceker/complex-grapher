@@ -8,7 +8,7 @@
 | Re · Im | Re w | Im w (blue → yellow → red) |
 | Im · Re | Im w | Re w (blue → yellow → red) |
 | Domain (2D) | — every point z of the plane painted by w = f(z): first visible surface | arg w (colour wheel), brightness \|w\| (0 black, ∞ white) |
-| Vector (2D) | — (arrows on the plane, direction = arg w; optional Pólya field conj f) | \|w\| (purple → yellow) |
+| Vector (2D) | — arrows on the plane (direction = arg w), or **Flow**: particles carried along the field; optional Pólya field conj f | \|w\| (purple → yellow) |
 | Parametric | — curves `z = x(t) + iy(t)` drawn as (t, x, y) or (x, y, t) | one colour per curve |
 | Real (2D) | — graphs `y = f(x)` of a real x (and `x = f(y)`), e.g. `y = real(zeta(x))` | one colour per graph |
 | Plane (2D) | — the complex plane: curves z(t), and every number of the list as a point or a vector from 0 | one colour per curve / number |
@@ -38,6 +38,12 @@ picked in the top-left bar; a number's dot in the list opens its colour menu (be
 (`a = 2+i`, `3i`, `\pi/2`) can be dragged with the mouse, here and in the z plane of z → w: its line is rewritten
 with the new value (rounded to suit the zoom) and everything that uses it updates as it moves. A number computed
 from others (`b = a^2`) is not draggable.
+
+**Arrows / Flow** (Vector mode, top-left bar): Arrows is the field on a lattice; Flow shows particles drifting
+along it (thousands, set by the density slider), each with a fading trail, faster and brighter where |w| is larger.
+With the Pólya field on, this is the flow of an ideal fluid with complex potential ∫f: `w = z + 1/z` is the flow
+around the unit circle, `w = 1/z` a source at 0, `w = i/z` a vortex. With several functions, Flow follows the first
+visible one. Where the browser has no real GPU for its 2D canvas, the particle layer switches to a CPU canvas by itself.
 
 **Curves** (top-left bar, Plane, z → w, Domain and Vector modes): shows or hides the curves of the list in that
 mode (in z → w with their images); each mode remembers its own choice, and curves are shown by default. Drawing a

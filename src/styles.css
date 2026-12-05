@@ -441,3 +441,7 @@ math-field::part(content) { padding: 0; }
 /* The Curves switch: soft accent when on (Draw's solid accent means "drawing now") */
 .draw-btn.curves-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .badge-row .draw-btn.curves-btn.on { background: var(--accent-soft); }
+
+/* Vector mode, Flow: the particle layer over the plane (clicks go to the plane below) */
+.flow-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.seg.seg-float { background: var(--overlay); backdrop-filter: blur(6px); }
