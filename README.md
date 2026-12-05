@@ -39,6 +39,9 @@ picked in the top-left bar; a number's dot in the list opens its colour menu (be
 with the new value (rounded to suit the zoom) and everything that uses it updates as it moves. A number computed
 from others (`b = a^2`) is not draggable.
 
+Undefined names: a line that uses names no line defines (`(z - z_1)(z - z_2)`) lists all of them under the
+error, each with a **name = 1** button and an **all** button; they add `z_1 = 1` lines (sliders) right after it.
+
 **Arrows / Flow** (Vector mode, top-left bar): Arrows is the field on a lattice; Flow shows particles drifting
 along it (thousands, set by the density slider), each with a fading trail, faster and brighter where |w| is larger.
 With the Pólya field on, this is the flow of an ideal fluid with complex potential ∫f: `w = z + 1/z` is the flow

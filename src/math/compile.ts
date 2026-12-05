@@ -19,7 +19,9 @@ type Part = { fn: Fn; z: boolean; local: boolean; value?: Complex };
 
 export type LineResult =
   | { kind: 'empty' }
-  | { kind: 'error'; error: string }
+  /** missing: names the line uses that no line defines (and that a = … could define), with
+   *  their LaTeX, for one-click definitions. */
+  | { kind: 'error'; error: string; missing?: { name: string; latex: string; label: string }[] }
   | { kind: 'value'; value: Complex; name?: string; lhsLatex?: string; slider: boolean; constant: boolean }
   | { kind: 'plot'; label: string; fn: (x: number, y: number) => Complex }
   | { kind: 'funcdef'; name: string }
@@ -388,6 +390,9 @@ export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[
     }
   }
 
+  // While looking for all the undefined names of a line, the ones found so far count as 1.
+  const assumed = new Set<string>();
+  const ONE = new Complex(1, 0);
   const varState = new Map<string, Part | 'visiting'>();
   const funcState = new Map<string, { params: string[]; body: Fn; z: boolean } | 'visiting'>();
 
@@ -432,7 +437,8 @@ export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[
     if (funcs.has(name)) throw new Error(`${name} is a function: write ${name}(…)`);
     if (curveDefs.has(name)) throw new Error(`${prettyName(name)} is a curve: integrate along it with ∫_${prettyName(name)} … dz`);
     if (name === 't') throw new Error('t is the parameter of a curve: write z = … in terms of t');
-    throw new Error(`“${name}” is not defined`);
+    if (assumed.has(name)) return K(ONE);
+    throw new UndefinedName(name);
   }
 
   function callUser(name: string, args: Part[]): Part {
@@ -812,8 +818,36 @@ export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[
   return lines.map((L): LineResult => {
     if (L.empty) return { kind: 'empty' };
     if (L.error) return { kind: 'error', error: L.error };
-    const d = L.def!;
     try {
+      return build(L);
+    } catch (e) {
+      if (!(e instanceof UndefinedName)) return { kind: 'error', error: (e as Error).message };
+      // Every undefined name of the line, not just the first: compile again with the names found
+      // so far set to 1, until it compiles or fails otherwise. Then forget what that cached.
+      const names = [e.name];
+      for (let k = 0; k < 12; k++) {
+        assumed.add(names[names.length - 1]);
+        try { build(L); break; } catch (e2) {
+          if (!(e2 instanceof UndefinedName) || names.includes(e2.name)) break;
+          names.push(e2.name);
+        }
+      }
+      assumed.clear();
+      varState.clear(); funcState.clear(); contours.clear();
+      const missing = names.flatMap((n) => {
+        const latex = nameLatex(n);
+        return latex ? [{ name: n, latex, label: nameLabel(n) }] : [];
+      });
+      const shown = names.map((n) => `“${nameLabel(n)}”`);
+      const error = shown.length === 1 ? `${shown[0]} is not defined`
+        : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]} are not defined`;
+      return { kind: 'error', error, missing };
+    }
+  });
+
+  function build(L: Line): LineResult {
+    const d = L.def!;
+    {
       if (d.kind === 'assign' && (d.name === 'y' || d.name === 'x')) return graph(d.expr, d.name);
       const cname = lineCurve.get(L);
       if (cname) {
@@ -846,8 +880,45 @@ export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[
       const r = node(d.expr, null);
       if (r.z) return { kind: 'plot', label: 'w', fn: wrap(r.fn) };
       return { kind: 'value', value: r.value!, slider: false, constant: isConstant(d.expr) };
-    } catch (e) {
-      return { kind: 'error', error: (e as Error).message };
     }
-  });
+  }
+}
+
+/** A name used but defined by no line. */
+class UndefinedName extends Error {
+  readonly name: string;
+  constructor(name: string) {
+    super(`“${name}” is not defined`);
+    this.name = name;
+  }
+}
+
+const GREEK = ['alpha', 'beta', 'delta', 'epsilon', 'varepsilon', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'lambda', 'mu',
+  'nu', 'xi', 'omicron', 'rho', 'sigma', 'upsilon', 'phi', 'varphi', 'chi', 'psi', 'omega',
+  'Delta', 'Theta', 'Lambda', 'Xi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega'];
+const GREEK_CHAR: Record<string, string> = {
+  alpha: 'α', beta: 'β', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι',
+  kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', omicron: 'ο', rho: 'ρ', sigma: 'σ', upsilon: 'υ', phi: 'φ',
+  varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Sigma: 'Σ',
+  Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+
+/** The LaTeX of a name (z_1 -> z_{1}, alpha -> \alpha), or null if “name = 1” wouldn't define it. */
+function nameLatex(name: string): string | null {
+  const m = /^([A-Za-z]+)(?:_(.+))?$/.exec(name);
+  if (!m) return null;
+  const base = m[1].length > 1 ? (GREEK.includes(m[1]) ? `\\${m[1]}` : null) : m[1];
+  if (!base) return null;
+  const latex = m[2] !== undefined ? `${base}_{${m[2]}}` : base;
+  try {
+    const d = parseLine(normalizeLatex(`${latex}=1`));
+    return d.kind === 'assign' && d.name === name ? latex : null;
+  } catch { return null; }
+}
+
+/** A name as text: z_1 -> z₁, alpha -> α. */
+function nameLabel(name: string): string {
+  const m = /^([A-Za-z]+)(_.+)?$/.exec(name);
+  if (!m) return name;
+  return prettyName((GREEK_CHAR[m[1]] ?? m[1]) + (m[2] ?? ''));
 }

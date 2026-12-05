@@ -98,6 +98,12 @@ function ExpressionCard({ row, index, result, color, notShown }: {
   const closeMenu = useCallback(() => setMenuAt(null), []);
 
   const neighbour = (d: number) => rows[index + d];
+  /** Adds “name = 1” lines (sliders) right after this one, in order, and keeps the focus here. */
+  const defineNames = (latexes: string[]) => {
+    let after = row.id;
+    for (const l of latexes) after = insertAfter(after, `${l}=1`);
+    setFocus(row.id);
+  };
   const kind = result.kind;
   const isSlider = kind === 'value' && result.slider;
 
@@ -190,6 +196,21 @@ function ExpressionCard({ row, index, result, color, notShown }: {
         )}
         {kind === 'funcdef' && <div className="meta">function {result.name}</div>}
         {kind === 'error' && <div className="error-msg">{result.error}</div>}
+        {kind === 'error' && result.missing && result.missing.length > 0 && (
+          <div className="define-row">
+            <span className="define-k">define</span>
+            {result.missing.map((m) => (
+              <button key={m.name} className="define-btn" title={`Add a line ${m.label} = 1 (a slider)`} onClick={() => defineNames([m.latex])}>
+                <span className="define-name">{m.label}</span> = 1
+              </button>
+            ))}
+            {result.missing.length > 1 && (
+              <button className="define-btn all" title="Add a line = 1 for each of them" onClick={() => defineNames(result.missing!.map((m) => m.latex))}>
+                all
+              </button>
+            )}
+          </div>
+        )}
         {isSlider && result.lhsLatex !== undefined && (
           <Slider row={row} value={result.value.re} lhsLatex={result.lhsLatex} />
         )}
