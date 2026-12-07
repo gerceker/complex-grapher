@@ -109,28 +109,75 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
 
   useEffect(() => {
     const el = stageRef.current!;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      const factor = Math.exp(Math.max(-100, Math.min(100, dy)) * 0.0015);
+    /** Zoom by factor towards screen point (clientX, clientY): the wheel, and a pinch. */
+    const zoomAt = (factor: number, clientX: number, clientY: number) => {
       const { mode: m, settings: st } = useStore.getState();
       const k = MODES[m].kind;
       if (k === 'zw') {
-        const { pane, at } = zwPaneAt(el.getBoundingClientRect(), e.clientX, e.clientY, st);
+        const { pane, at } = zwPaneAt(el, clientX, clientY, st);
         return zoom(factor, at, pane);
       }
       // 3D surfaces: towards the point of the surface (or of the plane) under the pointer.
-      if (k === 'surface') return zoom(factor, anchor3D(three.current, el.getBoundingClientRect(), e.clientX, e.clientY, st, MODES[m]));
+      if (k === 'surface') return zoom(factor, anchor3D(three.current, el.getBoundingClientRect(), clientX, clientY, st, MODES[m]));
       if (k !== 'vector' && k !== 'plane' && k !== 'real' && k !== 'domain') return zoom(factor);
       // 2D: zoom towards the cursor (same view transform as VectorPlot2D).
       const r = el.getBoundingClientRect();
       const scale = viewScale(r.width, r.height, st.range);
       zoom(factor, {
-        x: st.centerX + (e.clientX - r.left - r.width / 2) / scale,
-        y: st.centerY - (e.clientY - r.top - r.height / 2) / scale,
+        x: st.centerX + (clientX - r.left - r.width / 2) / scale,
+        y: st.centerY - (clientY - r.top - r.height / 2) / scale,
       });
     };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomAt(Math.exp(Math.max(-100, Math.min(100, dy)) * 0.0015), e.clientX, e.clientY);
+    };
     el.addEventListener('wheel', onWheel, { passive: false });
+
+    // Touch: two fingers pinch to zoom about their midpoint, and moving them together pans the
+    // 2D views (in the 3D surface modes, slides the surface). One finger is left to the views
+    // (drag to move, or orbit in 3D; tap to probe).
+    let pinch: { d: number; x: number; y: number } | null = null;
+    const touchMid = (t: TouchList) => ({
+      x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2,
+      d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY),
+    });
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2 && (e.target as HTMLElement).closest('canvas')) pinch = touchMid(e.touches);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const now = touchMid(e.touches);
+      if (now.d > 10 && pinch.d > 10) zoomAt(pinch.d / now.d, now.x, now.y);
+      const dx = now.x - pinch.x, dy = now.y - pinch.y;
+      if (dx || dy) {
+        const { mode: m, settings: st, setSettings } = useStore.getState();
+        const k = MODES[m].kind;
+        if (k === 'zw') {
+          const { pane, scale } = zwPaneAt(el, now.x, now.y, st);
+          if (pane === 'w') setSettings({ wCenterX: st.wCenterX - dx / scale, wCenterY: st.wCenterY + dy / scale });
+          else setSettings({ centerX: st.centerX - dx / scale, centerY: st.centerY + dy / scale });
+        } else if (k === 'vector' || k === 'plane' || k === 'real' || k === 'domain') {
+          const r = el.getBoundingClientRect();
+          const scale = viewScale(r.width, r.height, st.range);
+          setSettings({ centerX: st.centerX - dx / scale, centerY: st.centerY + dy / scale });
+        } else if (k === 'surface') {
+          const a = planeAt(pinch.x, pinch.y), b = planeAt(now.x, now.y);
+          if (a && b) {
+            const sx = VIS_R / st.range;
+            setSettings({ centerX: st.centerX + (a.x - b.x) / sx, centerY: st.centerY + (a.y - b.y) / sx });
+          }
+        }
+      }
+      pinch = now;
+    };
+    const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
 
     // 3D surface modes: a right drag (or shift + left drag) slides the surface through the box,
     // which stays where it is: the point of the complex plane grabbed stays under the pointer.
@@ -197,6 +244,10 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
     el.addEventListener('pointercancel', onUp, true);
     return () => {
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('contextmenu', onMenu);
       el.removeEventListener('pointerdown', onDown, true);
       el.removeEventListener('pointermove', onMove, true);
@@ -338,8 +389,8 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
             </>
           ) : zwMode ? (
             <>
-              <div><span className="k">left</span> curves C, C₁, … and numbers</div>
-              <div><span className="k">right</span> their images f(C₁), same colour</div>
+              <div><span className="k"><span className="wide">left</span><span className="narrow">top</span></span> curves C, C₁, … and numbers</div>
+              <div><span className="k"><span className="wide">right</span><span className="narrow">bottom</span></span> their images f(C₁), same colour</div>
             </>
           ) : planeMode ? (
             <>

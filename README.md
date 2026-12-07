@@ -130,6 +130,19 @@ npm run build    # production build in dist/
 Light theme by default; the sun/moon button in the top bar switches to dark (saved in localStorage).
 UI colours are CSS variables in `src/styles.css` (`[data-theme='dark']`); scene and canvas colours are in `src/theme.ts`.
 
+## Phones
+
+Below 760 px wide the layout changes (the `@media (max-width: 760px)` block in `src/styles.css`):
+
+- The graph is on top and the expression list is a bottom sheet below it. Tap the sheet's handle to step
+  through half, full and small sizes, or drag it. Focusing a line opens the sheet to half if it was small.
+- The mode tabs scroll sideways; the chosen tab is kept in view. The z → w mode stacks its z and w planes.
+- Touch: drag with one finger to move a 2D view, pinch to zoom at the fingers, and pan with two fingers.
+  In 3D, one finger orbits, pinch zooms and two fingers slide the surface. Tap a point or curve to probe it.
+  Drag a number's point to change it.
+- Where the pointer is coarse (a touchscreen), MathLive's on-screen math keyboard opens when a line is
+  focused. The layout shrinks to stay above it: `--kb-h`, set in `src/main.tsx`.
+
 ## Deploy (GitHub Pages)
 
 `.github/workflows/deploy.yml` builds the app and publishes it on every push to `main`. Once, in the repository on

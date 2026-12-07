@@ -182,7 +182,21 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, size, marker, scale, ox, oy, R, C, real, pane, transparent, ...deps]);
 
+  // Touch: while two fingers are down the stage pinches and pans (see Graph), so a drag that
+  // one finger started is dropped; a tap (no movement) probes the point, as hovering does.
+  const fingers = useRef(new Set<number>());
+  const tap = useRef<{ x: number; y: number } | null>(null);
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      fingers.current.add(e.pointerId);
+      tap.current = fingers.current.size === 1 ? { x: e.clientX, y: e.clientY } : null;
+      if (fingers.current.size > 1) {
+        drag.current?.grab?.end?.();
+        drag.current = null;
+        setDragging(false);
+        return;
+      }
+    }
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const r = e.currentTarget.getBoundingClientRect();
@@ -192,12 +206,29 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
     if (!got) onHover(null);
   };
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      fingers.current.delete(e.pointerId);
+      const t = tap.current;
+      tap.current = null;
+      if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 8) {
+        drag.current?.grab?.end?.(); // a tap on a draggable number: no drag, just probe it
+        const r = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - r.left, sy = e.clientY - r.top;
+        onHover({ x: (sx - ox) / scale, y: -(sy - oy) / scale, sx, sy, v: view });
+        drag.current = null;
+        setDragging(false);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+        return;
+      }
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     drag.current?.grab?.end?.();
     drag.current = null;
     setDragging(false);
   };
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch' && fingers.current.size > 1) return; // pinching
+    if (tap.current && Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) >= 8) tap.current = null;
     const d = drag.current;
     const r = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
@@ -224,7 +255,7 @@ export function View2DCanvas({ settings, drawUnder, drawOver, marker, onHover, d
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
-      onPointerLeave={() => !drag.current && onHover(null)}
+      onPointerLeave={(e) => e.pointerType !== 'touch' && !drag.current && onHover(null)}
     />
   );
 }

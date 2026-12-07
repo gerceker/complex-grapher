@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useStore } from '../store';
 import { MODES } from '../modes';
 
@@ -6,6 +7,14 @@ export function TopBar() {
   const setMode = useStore((s) => s.setMode);
   const theme = useStore((s) => s.theme);
   const toggleTheme = useStore((s) => s.toggleTheme);
+  const nav = useRef<HTMLElement>(null);
+
+  // On a phone the tabs scroll sideways: keep the chosen one in view.
+  useEffect(() => {
+    const n = nav.current, b = n?.querySelector<HTMLElement>('button.on');
+    if (!n || !b || n.scrollWidth <= n.clientWidth) return;
+    n.scrollTo({ left: b.offsetLeft - (n.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
+  }, [mode]);
 
   return (
     <header className="topbar">
@@ -14,7 +23,7 @@ export function TopBar() {
         <span className="wordmark">complex<span>grapher</span></span>
       </div>
 
-      <nav className="modes" aria-label="Plot mode">
+      <nav ref={nav} className="modes" aria-label="Plot mode">
         {Object.values(MODES).map((m) => (
           <button
             key={m.key}

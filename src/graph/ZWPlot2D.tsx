@@ -303,12 +303,15 @@ function drawPoint(g: CanvasRenderingContext2D, v: View2D, x: number, y: number,
 }
 
 /** Which pane of z → w the pointer is over, and the data point under it (for zooming at it). */
-export function zwPaneAt(rect: DOMRect, clientX: number, clientY: number, s: Settings) {
-  const pane: 'z' | 'w' = clientX < rect.left + rect.width / 2 ? 'z' : 'w';
-  const w = rect.width / 2, h = rect.height;
-  const left = pane === 'z' ? rect.left : rect.left + w;
+export function zwPaneAt(stage: HTMLElement, clientX: number, clientY: number, s: Settings) {
+  // The two panes are side by side, or stacked on a narrow screen: use their boxes.
+  const boxes = [...stage.querySelectorAll('.zw-pane')].map((e) => e.getBoundingClientRect());
+  const inside = (r: DOMRect) => clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+  const k = boxes.length === 2 && inside(boxes[1]) ? 1 : 0;
+  const pane: 'z' | 'w' = k === 0 ? 'z' : 'w';
+  const r = boxes[k] ?? stage.getBoundingClientRect();
   const range = pane === 'z' ? s.range : s.wRange;
   const cx = pane === 'z' ? s.centerX : s.wCenterX, cy = pane === 'z' ? s.centerY : s.wCenterY;
-  const scale = viewScale(w, h, range);
-  return { pane, at: { x: cx + (clientX - left - w / 2) / scale, y: cy - (clientY - rect.top - h / 2) / scale } };
+  const scale = viewScale(r.width, r.height, range);
+  return { pane, scale, at: { x: cx + (clientX - r.left - r.width / 2) / scale, y: cy - (clientY - r.top - r.height / 2) / scale } };
 }

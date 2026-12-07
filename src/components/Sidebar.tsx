@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useStore, type Row } from '../store';
 import type { LineResult } from '../math/compile';
@@ -9,6 +9,53 @@ import { SettingsPanel } from './SettingsPanel';
 import { FunctionsPanel } from './FunctionsPanel';
 import { ColorMenu } from './ColorMenu';
 
+type SheetSize = 'min' | 'half' | 'full';
+const SHEET_ORDER: SheetSize[] = ['min', 'half', 'full'];
+
+/** The expression list as a bottom sheet on phones: three sizes; tap the handle to step through
+ *  them, or drag it (it snaps to the nearest size when let go). Tapping into a line opens it. */
+function useSheet() {
+  const [size, setSize] = useState<SheetSize>('half');
+  const [height, setHeight] = useState<number | null>(null); // while dragging
+  const ref = useRef<HTMLElement>(null);
+  const start = useRef<{ y: number; h: number; moved: boolean } | null>(null);
+  const focusId = useStore((s) => s.focusId);
+  useEffect(() => { if (focusId) setSize((s) => (s === 'min' ? 'half' : s)); }, [focusId]);
+
+  const heights = () => {
+    const H = ref.current?.parentElement?.clientHeight ?? 600;
+    return { min: 96, half: H * 0.46, full: H - 56 } as Record<SheetSize, number>;
+  };
+  return {
+    size, height, ref,
+    onDown: (e: React.PointerEvent) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      start.current = { y: e.clientY, h: ref.current?.offsetHeight ?? 0, moved: false };
+    },
+    onMove: (e: React.PointerEvent) => {
+      const s = start.current;
+      if (!s) return;
+      const dy = s.y - e.clientY;
+      if (Math.abs(dy) > 5) s.moved = true;
+      if (!s.moved) return;
+      const hs = heights();
+      setHeight(Math.max(hs.min, Math.min(hs.full, s.h + dy)));
+    },
+    onUp: () => {
+      const s = start.current;
+      start.current = null;
+      if (!s) return;
+      if (!s.moved) {
+        setSize((v) => SHEET_ORDER[(SHEET_ORDER.indexOf(v) + 1) % SHEET_ORDER.length]);
+      } else if (height !== null) {
+        const hs = heights();
+        setSize(SHEET_ORDER.reduce((a, b) => (Math.abs(hs[b] - height) < Math.abs(hs[a] - height) ? b : a)));
+      }
+      setHeight(null);
+    },
+  };
+}
+
 export function Sidebar({ results, curveColor }: { results: LineResult[]; curveColor: Record<string, string> }) {
   const rows = useStore((s) => s.rows);
   const clearAll = useStore((s) => s.clearAll);
@@ -17,9 +64,22 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
   // Domain mode paints one surface: the first visible one.
   const domainShown = rows.find((r, i) => results[i]?.kind === 'plot' && !r.hidden)?.id;
   const closeFunctions = useCallback(() => setShowFunctions(false), []);
+  const sheet = useSheet();
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar sheet-${sheet.size}`} ref={sheet.ref} style={sheet.height ? { height: sheet.height } : undefined}>
+      {/* Phones: the list is a sheet under the graph; this handle resizes it (CSS hides it on wide screens). */}
+      <div
+        className="sheet-handle"
+        role="button"
+        aria-label={sheet.size === 'full' ? 'Shrink the expression list' : 'Enlarge the expression list'}
+        onPointerDown={sheet.onDown}
+        onPointerMove={sheet.onMove}
+        onPointerUp={sheet.onUp}
+        onPointerCancel={sheet.onUp}
+      >
+        <span />
+      </div>
       <div className="sidebar-head">
         <span className="sidebar-title">Expressions</span>
         <div className="head-actions">

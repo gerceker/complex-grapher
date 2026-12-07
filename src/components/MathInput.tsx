@@ -59,6 +59,8 @@ export function insertInto(id: string, latex: string) {
   return true;
 }
 
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
 export function MathInput(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const mfRef = useRef<MathfieldElement | null>(null);
@@ -67,7 +69,9 @@ export function MathInput(props: Props) {
 
   useEffect(() => {
     const mf = new MathfieldElement();
-    mf.mathVirtualKeyboardPolicy = 'manual';
+    // Phones and tablets: MathLive's math keyboard (instead of the system one) when a line is
+    // tapped; with a mouse, the physical keyboard only.
+    mf.mathVirtualKeyboardPolicy = COARSE ? 'auto' : 'manual';
     mf.smartFence = true;
     mf.value = cb.current.value;
     mf.addEventListener('input', () => cb.current.onChange(mf.value));
