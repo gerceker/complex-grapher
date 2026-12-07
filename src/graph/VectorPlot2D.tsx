@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type Complex from 'complex.js';
 import { useStore, type Settings } from '../store';
 import { SCENE } from '../theme';
@@ -8,6 +9,7 @@ import { drawCurveLines, drawNumbers, grabNumber, numberAt, useSampledCurves, ty
 import type { CurveItem } from './Parametric3D';
 import { useCurveDrawing } from './drawCurve';
 import { FlowLayer } from './FlowLayer';
+import { computeStreamlines, drawStreamlines } from './streamlines';
 
 type Fn = (x: number, y: number) => Complex;
 export type Probe2D = { label: string; x: number; y: number; w: Complex; kind?: 'number' };
@@ -29,6 +31,15 @@ export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, 
   const draw = useCurveDrawing();
 
   const flow = settings.vectorStyle === 'flow';
+  const streams = settings.vectorStyle === 'streams';
+  // Streamlines depend on the view, not on the hover marker: kept until the view or field changes.
+  // The drawn picture is kept too, so a redraw for the hover marker only copies it.
+  // While the view moves (drag, wheel) the last picture is shown moved along, and the lines are
+  // traced again once it has been still for a moment.
+  const streamCache = useRef<{ look: string; view: string; fn: unknown; scale: number; ox: number; oy: number; img: HTMLCanvasElement } | null>(null);
+  const settle = useRef({ timer: 0, view: '' });
+  const [streamVersion, setStreamVersion] = useState(0);
+  useEffect(() => () => clearTimeout(settle.current.timer), []);
 
   return (
     <>
@@ -39,12 +50,44 @@ export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, 
       transparent={flow}
       settings={settings}
       marker={probe}
-      deps={[plots, lut, graphs, sampled, draw.version, numbers]}
+      deps={[plots, lut, graphs, sampled, draw.version, numbers, streamVersion]}
       drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); drawNumbers(g, v, numbers); }}
       grab={(sx, sy, v, hover) => grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
       drawTop={draw.paint}
       drawUnder={(g, v) => {
-        if (flow) return; // the particles are drawn by the flow layer above
+        if (flow) return; // the particles are drawn by the flow layer below
+        if (streams) {
+          const p = plots[0];
+          if (!p) return;
+          const dpr = g.getTransform().a || 1;
+          // The colour range is part of the view here: with "Zoom scales colour" it changes on every
+          // wheel step, and the moved picture keeps its old colours until it is traced again.
+          const look = `${v.w}|${v.h}|${settings.arrowDensity}|${settings.polya}|${dpr}|${theme}`;
+          const view = `${v.scale}|${v.ox}|${v.oy}|${settings.maxHeight}`;
+          const c = streamCache.current;
+          const same = !!c && c.fn === p.fn && c.look === look;
+          if (same && c.view === view) { g.drawImage(c.img, 0, 0, v.w, v.h); return; }
+          if (same && settle.current.view !== view) {
+            // Moving: the old picture, scaled and shifted to the new view; trace when it stops.
+            const k = v.scale / c.scale;
+            g.drawImage(c.img, v.ox - c.ox * k, v.oy - c.oy * k, v.w * k, v.h * k);
+            clearTimeout(settle.current.timer);
+            settle.current.timer = window.setTimeout(() => {
+              settle.current.view = view;
+              setStreamVersion((n) => n + 1);
+            }, 150);
+            return;
+          }
+          const lines = computeStreamlines(p.fn, v, settings.arrowDensity, settings.polya);
+          const img = document.createElement('canvas');
+          img.width = Math.max(1, Math.round(v.w * dpr)); img.height = Math.max(1, Math.round(v.h * dpr));
+          const ig = img.getContext('2d')!;
+          ig.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawStreamlines(ig, lines, lut, settings.maxHeight);
+          streamCache.current = { look, view, fn: p.fn, scale: v.scale, ox: v.ox, oy: v.oy, img };
+          g.drawImage(img, 0, 0, v.w, v.h);
+          return;
+        }
         const R = settings.range, n = settings.arrowDensity, H = settings.maxHeight;
         const cell = (2 * R) / n;
         // Arrows sit on a fixed lattice in the plane, so they slide with it when dragging.

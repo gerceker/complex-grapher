@@ -306,7 +306,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
         {realMode ? null : domainMode
           ? (plots.length ? `line ${plots[0].line}${plots.length > 1 ? ' (the first visible surface)' : ''}` : 'no surface to show')
           : mode.kind === 'vector'
-          ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}${settings.vectorStyle === 'flow' && plots.length > 1 ? ` · flow of line ${plots[0].line}` : ''}`
+          ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}${settings.vectorStyle !== 'arrows' && plots.length > 1 ? ` · ${settings.vectorStyle === 'flow' ? 'flow' : 'lines'} of line ${plots[0].line}` : ''}`
           : `${mode.signed ? `|${mode.heightLabel}|` : mode.heightLabel} ≤ ${fmtNum(settings.maxHeight)}`}
       </div>{mode.kind === 'vector' && <VectorStyleSwitch />}{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
 
@@ -362,7 +362,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
             </>
           ) : mode.kind === 'vector' ? (
             <>
-              <div><span className="k">{settings.vectorStyle === 'flow' ? 'flow' : 'arrow'}</span> {settings.polya ? 'conj w' : 'w'}</div>
+              <div><span className="k">{settings.vectorStyle === 'flow' ? 'flow' : settings.vectorStyle === 'streams' ? 'lines' : 'arrow'}</span> {settings.polya ? 'conj w' : 'w'}</div>
               <div><span className="k">colour</span> |w|</div>
             </>
           ) : (
@@ -437,7 +437,8 @@ function VectorStyleSwitch() {
   return (
     <div className="seg seg-float" role="radiogroup" aria-label="Vector field as">
       {([['arrows', 'Arrows', 'Arrows on a grid: direction arg w, colour |w|'],
-        ['flow', 'Flow', 'Particles flowing along the field, faster and brighter where |w| is larger (with the Pólya field: the flow of an ideal fluid)']] as const).map(([k, text, title]) => (
+        ['flow', 'Flow', 'Particles flowing along the field, faster and brighter where |w| is larger (with the Pólya field: the flow of an ideal fluid)'],
+        ['streams', 'Streamlines', 'Evenly spaced field lines with arrows, coloured by |w|']] as const).map(([k, text, title]) => (
         <button key={k} role="radio" aria-checked={style === k} className={style === k ? 'on' : ''} title={title} onClick={() => set({ vectorStyle: k })}>
           {text}
         </button>

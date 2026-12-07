@@ -22,7 +22,7 @@ export type Settings = {
   arrowDensity: number; // vector mode: arrows per side
   arrowScale: boolean; // vector mode: arrow length ∝ |w| (otherwise all equal)
   polya: boolean; // vector mode: draw the Pólya field conj(f)
-  vectorStyle: 'arrows' | 'flow'; // vector mode: arrows on a lattice, or particles flowing along the field
+  vectorStyle: 'arrows' | 'flow' | 'streams'; // vector mode: arrows on a lattice, particles flowing along the field, or streamlines
   centerX: number; // vector (2D) mode: view centre, moved by dragging
   centerY: number;
   tMin: number; // parametric mode: parameter interval

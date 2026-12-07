@@ -35,7 +35,7 @@ export function SettingsPanel() {
       )}
       {vector && (
         <div className="field">
-          <label>{s.vectorStyle === 'flow' ? 'Particles' : 'Arrows per side'} <span className="mono">{s.vectorStyle === 'flow' ? Math.round(Math.min(6000, 3.2 * s.arrowDensity * s.arrowDensity)) : s.arrowDensity}</span></label>
+          <label>{s.vectorStyle === 'flow' ? 'Particles' : s.vectorStyle === 'streams' ? 'Line density' : 'Arrows per side'} <span className="mono">{s.vectorStyle === 'flow' ? Math.round(Math.min(6000, 3.2 * s.arrowDensity * s.arrowDensity)) : s.arrowDensity}</span></label>
           <input type="range" min={8} max={60} step={1} value={s.arrowDensity} onChange={(e) => set({ arrowDensity: +e.target.value })} />
         </div>
       )}
@@ -47,7 +47,7 @@ export function SettingsPanel() {
         {curve && <Toggle label="Shadow on the complex plane" on={s.curveShadow} onChange={(v) => set({ curveShadow: v })} />}
         {curve && <Toggle label="Shadow of x(t) = Re z" on={s.curveShadowX} onChange={(v) => set({ curveShadowX: v })} />}
         {curve && <Toggle label="Shadow of y(t) = Im z" on={s.curveShadowY} onChange={(v) => set({ curveShadowY: v })} />}
-        {vector && s.vectorStyle !== 'flow' && <Toggle label="Arrow length ∝ |w|" on={s.arrowScale} onChange={(v) => set({ arrowScale: v })} />}
+        {vector && s.vectorStyle === 'arrows' && <Toggle label="Arrow length ∝ |w|" on={s.arrowScale} onChange={(v) => set({ arrowScale: v })} />}
         {vector && <Toggle label="Pólya field (conj f)" on={s.polya} onChange={(v) => set({ polya: v })} />}
       </div>
     </div>
