@@ -57,6 +57,19 @@ view moves, the last picture is moved along; the lines are traced again once it 
 Vector mode also shows the numbers of the list as points (over the arrows or the flow); a number written as a
 constant (`a = 1 + i`) can be dragged there, as in Plane mode, and hovering a point probes it.
 
+**∇·F / ∇×F** (Vector mode): divergence and curl probes. Each probe is a line of the list, `div(p)` or `curl(p)`
+(also `∇·(p)`, `∇×(p)`), where p is a number (`div(1+i)`) or a name (`curl(a)`). Drag the ∇·F or ∇×F chip of the
+top-left bar onto the plane, or click it, to add such a line at that point; then type the point exactly in the
+line, or drag the probe. The line shows the value, and on the plane each probe has a dot at its point and its
+marker up and to the right (probes at the same point stack): arrows out (source) or in (sink) for ∇·F, a turning
+arrow, anticlockwise when positive, for ∇×F, with the value beside it. Dragging a probe rewrites its line
+(`div(1+i)` → `div(2-0.5i)`), and dragging it off the plane removes the line; for `curl(a)`, drag the point a
+itself. × in the bar removes all the probe lines.
+
+The field is F = (Re w, Im w), or the Pólya field (Re w, −Im w) when that option is on, so for an analytic f the
+Pólya field has ∇·F = ∇×F = 0, and otherwise ∇·F = 2 Re f′, ∇×F = 2 Im f′. The values are central differences:
+∇·F = ∂Fx/∂x + ∂Fy/∂y, ∇×F = ∂Fy/∂x − ∂Fx/∂y.
+
 **Curves** (top-left bar, Plane, z → w, Domain and Vector modes): shows or hides the curves of the list in that
 mode (in z → w with their images); each mode remembers its own choice, and curves are shown by default. Drawing a
 curve switches them back on.
@@ -168,6 +181,7 @@ works in any folder.
 | `src/graph/View2D.tsx` | Shared 2D view of the plane: grid, axes, drag, hover |
 | `src/graph/DomainPlot2D.tsx` | Domain mode: domain colouring of w = f(z), built progressively |
 | `src/graph/VectorPlot2D.tsx` | Vector mode: arrows of w = f(z) |
+| `src/graph/vectorOps.ts` | Vector mode: the ∇·F and ∇×F probes (values, drawing, dragging) |
 | `src/graph/RealPlot2D.tsx` | Real mode: graphs y = f(x), x = f(y); drawGraphs, also used by the Plane, Domain and Vector modes |
 | `src/graph/PlanePlot2D.tsx` | Plane mode: curves z(t) and numbers as points or vectors |
 | `src/graph/ZWPlot2D.tsx` | z → w mode: curves in the z plane and their images in the w plane |

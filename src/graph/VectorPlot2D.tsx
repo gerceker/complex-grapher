@@ -10,12 +10,14 @@ import type { CurveItem } from './Parametric3D';
 import { useCurveDrawing } from './drawCurve';
 import { FlowLayer } from './FlowLayer';
 import { computeStreamlines, drawStreamlines } from './streamlines';
+import { drawOps, grabOp, type OpItem } from './vectorOps';
 
 type Fn = (x: number, y: number) => Complex;
 export type Probe2D = { label: string; x: number; y: number; w: Complex; kind?: 'number' };
 
 // Flat 2D vector field of w = f(z): one arrow per grid cell, direction = arg w, colour = |w|.
-export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, onProbe }: {
+export function VectorPlot2D({ plots, graphs, curves, numbers, typedOps, settings, probe, onProbe }: {
+  typedOps: OpItem[];
   graphs: GraphItem[];
   curves: CurveItem[];
   numbers: NumberItem[];
@@ -28,6 +30,7 @@ export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, 
   const lut = SEQUENTIAL_LUT[theme];
 
   const sampled = useSampledCurves(curves);
+  const ops = typedOps;
   const draw = useCurveDrawing();
 
   const flow = settings.vectorStyle === 'flow';
@@ -50,9 +53,13 @@ export function VectorPlot2D({ plots, graphs, curves, numbers, settings, probe, 
       transparent={flow}
       settings={settings}
       marker={probe}
-      deps={[plots, lut, graphs, sampled, draw.version, numbers, streamVersion]}
-      drawOver={(g, v) => { drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true); drawNumbers(g, v, numbers); }}
-      grab={(sx, sy, v, hover) => grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
+      deps={[plots, lut, graphs, sampled, draw.version, numbers, streamVersion, typedOps, settings.polya]}
+      drawOver={(g, v) => {
+        drawGraphs(g, v, graphs, true); drawCurveLines(g, v, sampled, true);
+        drawOps(g, v, ops, plots[0]?.fn, settings.polya, settings.range);
+        drawNumbers(g, v, numbers); // over the probes: curl(a) rings the point a
+      }}
+      grab={(sx, sy, v, hover) => grabOp(ops, sx, sy, v) ?? grabNumber(numbers, sx, sy, v) ?? draw.grab(sx, sy, v, hover)}
       drawTop={draw.paint}
       drawUnder={(g, v) => {
         if (flow) return; // the particles are drawn by the flow layer below

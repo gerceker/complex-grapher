@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type Complex from 'complex.js';
 import { useStore, type Row } from '../store';
 import type { LineResult } from '../math/compile';
 import { fmtComplex, fmtNum } from '../math/format';
@@ -8,6 +9,7 @@ import { MathInput } from './MathInput';
 import { SettingsPanel } from './SettingsPanel';
 import { FunctionsPanel } from './FunctionsPanel';
 import { ColorMenu } from './ColorMenu';
+import { OP_COLOR, OP_SYMBOL, fmtOp, opValue } from '../graph/vectorOps';
 
 type SheetSize = 'min' | 'half' | 'full';
 const SHEET_ORDER: SheetSize[] = ['min', 'half', 'full'];
@@ -63,6 +65,9 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
   const [showFunctions, setShowFunctions] = useState(false);
   // Domain mode paints one surface: the first visible one.
   const domainShown = rows.find((r, i) => results[i]?.kind === 'plot' && !r.hidden)?.id;
+  // Vector mode's field (its first visible surface): what div(p) and curl(p) lines measure.
+  const fieldResult = results[rows.findIndex((r) => r.id === domainShown)];
+  const field = fieldResult?.kind === 'plot' ? fieldResult.fn : undefined;
   const closeFunctions = useCallback(() => setShowFunctions(false), []);
   const sheet = useSheet();
 
@@ -121,7 +126,7 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
         {rows.map((r, i) => (
           <ExpressionCard
             key={r.id} row={r} index={i} result={results[i] ?? { kind: 'empty' }} color={curveColor[r.id]}
-            notShown={r.id !== domainShown}
+            notShown={r.id !== domainShown} field={field}
           />
         ))}
       </div>
@@ -140,6 +145,7 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
           <dt>Special</dt><dd><code>z!</code> · <code>Gamma(z)</code> → Γ · <code>zeta(z)</code> → ζ · <code>erf(z)</code>, <code>erfc(z)</code> (type the names)</dd>
           <dt>Derivative</dt><dd><code>d/dz</code> then <code>(…)</code> · <code>f'(z)</code>, <code>f''(z)</code> · also <code>d/dt</code> (curves), <code>d/dx</code></dd>
           <dt>Integral</dt><dd><code>int</code> → ∫: <code>∫_C f(z) dz</code> along curve C (its t range) · <code>∮_C</code> · <code>∫_a^b … dz</code> along a segment</dd>
+          <dt>Vector</dt><dd><code>div(1+i)</code> → ∇·F, <code>curl(a)</code> → ∇×F at a point of the field (also dragged from the bar in Vector mode)</dd>
           <dt>Keys</dt><dd><kbd>/</kbd> fraction · <kbd>^</kbd> power · <kbd>Enter</kbd> new line · <kbd>↑</kbd><kbd>↓</kbd> move</dd>
         </dl>
       </details>
@@ -147,9 +153,12 @@ export function Sidebar({ results, curveColor }: { results: LineResult[]; curveC
   );
 }
 
-function ExpressionCard({ row, index, result, color, notShown }: {
+function ExpressionCard({ row, index, result, color, notShown, field }: {
   row: Row; index: number; result: LineResult; color?: string; notShown: boolean;
+  field?: (x: number, y: number) => Complex;
 }) {
+  const polya = useStore((s) => s.settings.polya);
+  const range = useStore((s) => s.settings.range);
   const rows = useStore((s) => s.rows);
   const focused = useStore((s) => s.focusId === row.id);
   const mode = useStore((s) => s.mode);
@@ -234,6 +243,16 @@ function ExpressionCard({ row, index, result, color, notShown }: {
           onMoveDown={() => neighbour(1) && setFocus(neighbour(1).id)}
         />
         {kind === 'value' && !isSlider && <div className="readout">= {fmtComplex(result.value)}</div>}
+        {kind === 'op' && (
+          field ? (
+            <div className="readout op-readout" style={{ color: OP_COLOR[result.op] }}>
+              {OP_SYMBOL[result.op]} = {fmtOp(opValue(result.op, field, polya, result.at.re, result.at.im, range))}
+              <span className="meta-note"> at {fmtComplex(result.at)}{polya ? ' · Pólya field' : ''}{mode !== 'vector' ? ' · shown in Vector mode' : ''}</span>
+            </div>
+          ) : (
+            <div className="meta">{result.op === 'div' ? 'divergence' : 'curl'} at {fmtComplex(result.at)} · needs a field: w = …</div>
+          )
+        )}
         {kind === 'plot' && (
           <div className="meta">
             {mode === 'vector' ? 'vector field' : mode === 'zw' ? 'map z → w' : 'surface'} · {result.label}

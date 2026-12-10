@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -10,6 +11,7 @@ import { SCENE, type ScenePalette } from '../theme';
 import { buildSurface } from '../graph/buildSurface';
 import { Labels, type LabelItem } from '../graph/Labels';
 import { VectorPlot2D } from '../graph/VectorPlot2D';
+import { opLatex, type OpItem } from '../graph/vectorOps';
 import { viewScale } from '../graph/View2D';
 import { PlanePlot2D, type NumberItem } from '../graph/PlanePlot2D';
 import { RealPlot2D, type GraphItem } from '../graph/RealPlot2D';
@@ -91,8 +93,8 @@ function useDomainZoom() {
 
 const NO_CURVES: CurveItem[] = []; // one array, so memos keyed on the curves don't rebuild
 
-export function Graph({ plots, curves: allCurves, numbers, graphs }: {
-  plots: PlotItem[]; curves: CurveItem[]; numbers: NumberItem[]; graphs: GraphItem[];
+export function Graph({ plots, curves: allCurves, numbers, graphs, typedOps }: {
+  plots: PlotItem[]; curves: CurveItem[]; numbers: NumberItem[]; graphs: GraphItem[]; typedOps: OpItem[];
 }) {
   const settings = useStore((s) => s.settings);
   const modeKey = useStore((s) => s.mode);
@@ -279,7 +281,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
   return (
     <main className="stage" ref={stageRef}>
       {mode.kind === 'vector' ? (
-        <VectorPlot2D plots={plots} graphs={graphs} curves={curves} numbers={numbers} settings={settings} probe={probe} onProbe={setProbe} />
+        <VectorPlot2D plots={plots} graphs={graphs} curves={curves} numbers={numbers} typedOps={typedOps} settings={settings} probe={probe} onProbe={setProbe} />
       ) : domainMode ? (
         <DomainPlot2D plot={plots[0] ?? null} graphs={graphs} curves={curves} settings={settings} probe={probe} onProbe={setProbe} />
       ) : realMode ? (
@@ -359,7 +361,7 @@ export function Graph({ plots, curves: allCurves, numbers, graphs }: {
           : mode.kind === 'vector'
           ? `colour |w| 0–${fmtNum(settings.maxHeight)}${settings.polya ? ' · Pólya field' : ''}${settings.vectorStyle !== 'arrows' && plots.length > 1 ? ` · ${settings.vectorStyle === 'flow' ? 'flow' : 'lines'} of line ${plots[0].line}` : ''}`
           : `${mode.signed ? `|${mode.heightLabel}|` : mode.heightLabel} ≤ ${fmtNum(settings.maxHeight)}`}
-      </div>{mode.kind === 'vector' && <VectorStyleSwitch />}{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
+      </div>{mode.kind === 'vector' && <><VectorStyleSwitch /><OperatorPalette ops={typedOps} /></>}{(domainMode || mode.kind === 'vector') && <><CurvesButton /><DrawButton /></>}</div>}
 
       <div className="legend">
         {curveMode || planeMode || realMode || zwMode ? (
@@ -494,6 +496,82 @@ function VectorStyleSwitch() {
           {text}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Vector mode: ∇·F and ∇×F chips. Drag one onto the plane, or click it (near the centre), to add
+ *  a line div(p) / curl(p) at that point: the point can then be typed exactly, or the probe dragged. */
+function OperatorPalette({ ops }: { ops: OpItem[] }) {
+  const add = (kind: 'div' | 'curl', x: number, y: number) => {
+    const s = useStore.getState().settings;
+    const canvas = document.querySelector<HTMLCanvasElement>('.stage canvas.plot2d');
+    const scale = canvas ? Math.min(canvas.clientWidth, canvas.clientHeight) / 2 / s.range : 100;
+    useStore.getState().addLine(opLatex(`\\operatorname{${kind}}`, x, y, scale));
+  };
+  const count = ops.length;
+  const clear = () => { for (const o of ops) useStore.getState().remove(o.line.key); };
+  const [ghost, setGhost] = useState<{ kind: 'div' | 'curl'; x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+
+  // Data point under client (cx, cy) on the vector plot, or null when not over it.
+  const dropAt = (cx: number, cy: number) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.stage canvas.plot2d');
+    if (!canvas) return null;
+    const r = canvas.getBoundingClientRect();
+    if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+    const s = useStore.getState().settings;
+    const scale = Math.min(r.width, r.height) / 2 / s.range;
+    return { x: s.centerX + (cx - r.left - r.width / 2) / scale, y: s.centerY - (cy - r.top - r.height / 2) / scale };
+  };
+
+  const chip = (kind: 'div' | 'curl', text: string, title: string) => (
+    <button
+      key={kind}
+      className={`op-chip op-${kind}`}
+      title={title}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, y: e.clientY, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const st = start.current;
+        if (!st) return;
+        if (!st.moved && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 5) return;
+        st.moved = true;
+        setGhost({ kind, x: e.clientX, y: e.clientY });
+      }}
+      onPointerUp={(e) => {
+        const st = start.current;
+        start.current = null;
+        setGhost(null);
+        if (!st) return;
+        if (st.moved) {
+          const at = dropAt(e.clientX, e.clientY);
+          if (at) add(kind, at.x, at.y);
+        } else {
+          // A click: one at the centre, nudged so several clicks don't stack exactly.
+          const s = useStore.getState().settings, k = count % 6;
+          add(kind, s.centerX + s.range * 0.12 * Math.cos(k), s.centerY + s.range * 0.12 * Math.sin(k));
+        }
+      }}
+      onPointerCancel={() => { start.current = null; setGhost(null); }}
+    >
+      {text}
+    </button>
+  );
+
+  return (
+    <div className="op-palette">
+      {chip('div', '∇·F', 'Divergence: drag onto the plane (or click) to add a line div(p); type p exactly there, or drag the probe. Drag it off the plane to remove it')}
+      {chip('curl', '∇×F', 'Curl (anticlockwise is positive): drag onto the plane (or click) to add a line curl(p); type p exactly there, or drag the probe. Drag it off the plane to remove it')}
+      {count > 0 && (
+        <button className="op-clear" title="Remove all the div( ) and curl( ) lines" onClick={clear} aria-label="Remove all probes">×</button>
+      )}
+      {ghost && createPortal(
+        <div className={`op-ghost op-${ghost.kind}`} style={{ left: ghost.x, top: ghost.y }}>{ghost.kind === 'div' ? '∇·' : '∇×'}</div>,
+        document.body,
+      )}
     </div>
   );
 }

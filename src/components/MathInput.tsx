@@ -29,6 +29,9 @@ const EXTRA_SHORTCUTS = {
   // Integrals with only the lower slot: a contour goes there (∫_b f(z) dz); type ^ for ∫_a^b.
   int: '\\int_{#?}',
   oint: '\\oint_{#?}',
+  // Vector mode probes: div(p), curl(p).
+  div: '\\operatorname{div}',
+  curl: '\\operatorname{curl}',
 };
 
 // What each physical key types on a US keyboard, [plain, shift]: MathLive reads keys by

@@ -62,6 +62,8 @@ type State = {
   setBounds: (id: string, min: number, max: number) => void;
   setTRange: (id: string, tMin: number | null, tMax: number | null) => void;
   setSettings: (s: Partial<Settings>) => void;
+  /** Adds a line at the end of the list (before the blank one), without moving the focus. */
+  addLine: (latex: string) => void;
   setMode: (m: ModeKey) => void;
   toggleTheme: () => void;
   setFocus: (id: string | null) => void;
@@ -132,6 +134,8 @@ export const useStore = create<State>()(
       setBounds: (id, min, max) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, min, max } : r)) })),
       setTRange: (id, tMin, tMax) => set((s) => ({ rows: s.rows.map((r) => (r.id === id ? { ...r, tMin, tMax } : r)) })),
       setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
+      addLine: (latex) =>
+        set((s) => ({ rows: withTrailing([...s.rows.filter((r, i) => i < s.rows.length - 1 || r.latex.trim()), row(latex)]) })),
       setMode: (mode) => set({ mode }),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
       setFocus: (focusId) => set({ focusId }),
@@ -160,11 +164,17 @@ export const useStore = create<State>()(
       partialize: (s) => ({ rows: s.rows, settings: s.settings, mode: s.mode, theme: s.theme }),
       merge: (persisted, current) => {
         const p = persisted as Partial<State>;
+        // Probes dropped on the plane by an earlier version were kept in the settings: now they are lines.
+        const { vectorOps: oldOps, ...settings } = (p?.settings ?? {}) as Partial<Settings> & { vectorOps?: { kind: 'div' | 'curl'; x: number; y: number }[] };
+        const fmt = (t: number) => +t.toFixed(4);
+        const im = (y: number) => (y === 1 ? '+i' : y === -1 ? '-i' : y === 0 ? '' : `${y < 0 ? '' : '+'}${y}i`);
+        const opRows = (oldOps ?? []).map((o) => row(`\\operatorname{${o.kind}}\\left(${fmt(o.x)}${im(fmt(o.y))}\\right)`));
+        const rows = p?.rows ?? current.rows;
         return {
           ...current,
           ...p,
-          settings: { ...DEFAULT_SETTINGS, ...p?.settings },
-          rows: withTrailing(p?.rows ?? current.rows),
+          settings: { ...DEFAULT_SETTINGS, ...settings },
+          rows: withTrailing([...rows.filter((r, i) => i < rows.length - 1 || r.latex.trim()), ...opRows]),
         };
       },
     }

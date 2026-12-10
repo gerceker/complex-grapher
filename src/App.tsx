@@ -6,6 +6,7 @@ import { Sidebar } from './components/Sidebar';
 import { Graph, type PlotItem } from './components/Graph';
 import type { CurveItem } from './graph/Parametric3D';
 import type { NumberItem } from './graph/PlanePlot2D';
+import type { OpItem } from './graph/vectorOps';
 import type { GraphItem } from './graph/RealPlot2D';
 import { fmtComplex } from './math/format';
 import { CURVE_COLORS } from './theme';
@@ -66,6 +67,7 @@ export default function App() {
   const curves: CurveItem[] = [];
   const numbers: NumberItem[] = [];
   const graphs: GraphItem[] = [];
+  const typedOps: OpItem[] = []; // div(p), curl(p) lines: probes of Vector mode
   // Curves and numbers take colours in list order, the same in every mode, unless a line has its
   // own colour (which doesn't shift the others).
   const curveColor: Record<string, string> = {}; // by row id, for the sidebar swatches
@@ -91,6 +93,9 @@ export default function App() {
       const color = nextColor(row.id);
       if (!row.hidden) graphs.push({ key: row.id, label: `${r.axis} · line ${i + 1}`, axis: r.axis, fn: r.fn as GraphItem['fn'], color });
     }
+    if (r.kind === 'op' && !row.hidden && isFinite(r.at.re) && isFinite(r.at.im)) {
+      typedOps.push({ id: row.id, kind: r.op, x: r.at.re, y: r.at.im, line: { key: row.id, head: r.constant ? r.head : null } });
+    }
     if (r.kind === 'value' && isFinite(r.value.re) && isFinite(r.value.im)) {
       const color = nextColor(row.id);
       if (!row.hidden) {
@@ -107,7 +112,7 @@ export default function App() {
       <TopBar />
       <div className="workspace">
         <Sidebar results={results} curveColor={curveColor} />
-        <Graph plots={plots} curves={curves} numbers={numbers} graphs={graphs} />
+        <Graph plots={plots} curves={curves} numbers={numbers} graphs={graphs} typedOps={typedOps} />
       </div>
     </div>
   );

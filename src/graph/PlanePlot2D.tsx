@@ -35,7 +35,7 @@ export function grabNumber(numbers: NumberItem[], sx: number, sy: number, v: Vie
 }
 
 /** re + im·i as LaTeX, rounded to a tidy step for the zoom (about a pixel or two). */
-function complexLatex(re: number, im: number, scale: number) {
+export function complexLatex(re: number, im: number, scale: number) {
   const unit = Math.pow(10, Math.floor(Math.log10(6 / scale)));
   const d = Math.max(0, -Math.floor(Math.log10(unit) + 1e-9));
   const r = (t: number) => +(Math.round(t / unit) * unit).toFixed(d) || 0;

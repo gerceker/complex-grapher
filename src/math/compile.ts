@@ -26,6 +26,9 @@ export type LineResult =
   | { kind: 'plot'; label: string; fn: (x: number, y: number) => Complex }
   | { kind: 'funcdef'; name: string }
   | { kind: 'curve'; label: string; name: string; param: string; fn: (t: number) => Complex }
+  /** div(p) or curl(p): a ∇·F or ∇×F probe at the point p of Vector mode's field. `head` is the
+   *  operator as typed (to rewrite the line when the probe is dragged); `constant`: p is a number. */
+  | { kind: 'op'; op: 'div' | 'curl'; at: Complex; head: string; constant: boolean }
   /** axis 'y': y = f(x); axis 'x': x = f(y) (fn takes y). x = 2 is a vertical line. */
   | { kind: 'graph'; label: string; axis: 'x' | 'y'; fn: (u: number) => Complex };
 
@@ -319,11 +322,26 @@ function parseLine(latex: string): Def {
 
 /** tRanges[i]: the t interval of line i (its own, or the default), for contour integrals ∫_b. */
 export type TRange = { tMin: number; tMax: number };
+// div(p), curl(p) and ∇·(p), ∇×(p), typed in any of the ways MathLive may write them.
+const OP_LINE = /^(\\operatorname\{(?:\\mathrm\{)?(div|curl)\}?\}|\\mathrm\{(div|curl)\}|(div|curl)|\\nabla\s*(\\cdot|\\times))\s*(?:\\left\(|\()(.*?)(?:\\right\)|\))$/;
+function opLine(latex: string): { op: 'div' | 'curl'; head: string; arg: string } | null {
+  const m = OP_LINE.exec(latex);
+  if (!m) return null;
+  const word = m[2] ?? m[3] ?? m[4];
+  const op = word ? (word as 'div' | 'curl') : m[5] === '\\cdot' ? 'div' : 'curl';
+  return { op, head: m[1], arg: m[6].trim() };
+}
+
 export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[] = []): LineResult[] {
-  type Line = { latex: string; index: number; empty?: boolean; error?: string; def?: Def };
-  const lines: Line[] = latexes.map((l, index) => ({ latex: normalizeLatex(l), index }));
+  type Line = { latex: string; index: number; empty?: boolean; error?: string; def?: Def; op?: { op: 'div' | 'curl'; head: string } };
+  const lines: Line[] = latexes.map((l, index) => {
+    const latex = normalizeLatex(l), o = opLine(latex);
+    if (!o) return { latex, index };
+    return o.arg ? { latex: o.arg, index, op: { op: o.op, head: o.head } } : { latex: '', index, error: `Write a point: ${o.op}(1+i)` };
+  });
 
   for (const L of lines) {
+    if (L.error) continue;
     if (!L.latex) { L.empty = true; continue; }
     try { L.def = parseLine(L.latex); } catch (e) { L.error = (e as Error).message; }
   }
@@ -819,7 +837,10 @@ export function compileProgram(latexes: string[], tRanges: (TRange | undefined)[
     if (L.empty) return { kind: 'empty' };
     if (L.error) return { kind: 'error', error: L.error };
     try {
-      return build(L);
+      const r = build(L);
+      if (!L.op) return r;
+      if (r.kind !== 'value') return { kind: 'error', error: `The point of ${L.op.op}( ) is a number, like ${L.op.op}(1+i) or ${L.op.op}(a)` };
+      return { kind: 'op', op: L.op.op, head: L.op.head, at: r.value, constant: r.constant };
     } catch (e) {
       if (!(e instanceof UndefinedName)) return { kind: 'error', error: (e as Error).message };
       // Every undefined name of the line, not just the first: compile again with the names found
