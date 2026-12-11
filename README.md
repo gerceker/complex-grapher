@@ -1,5 +1,12 @@
 # Complex Grapher
 
+> **Moved:** Complex Grapher is now part of **Math Workbench**:
+> [gerceker.github.io/math-workbench/#/complex](https://gerceker.github.io/math-workbench/#/complex)
+> ([source](https://github.com/gerceker/math-workbench)). The old address,
+> gerceker.github.io/complex-grapher, sends visitors there (`redirect/`, published by
+> `.github/workflows/deploy.yml`), and expressions saved in the browser open there as they were. This
+> repository keeps the code as it was before the move; it is no longer built or updated.
+
 3D grapher for complex functions w = f(z).
 
 | Mode | Height | Colour |
